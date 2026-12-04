@@ -3,6 +3,7 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { computeSlots, type WorkingHours } from '@/lib/scheduler/slots';
+import { isAssistantRequest, ASSISTANT_STEP_MINUTES, ASSISTANT_OVERLAP_MINUTES } from '@/lib/scheduler/assistant-pass';
 import { renderMeetingEmail } from '@/lib/email/meeting-emails';
 
 export const runtime = 'nodejs';
@@ -55,6 +56,9 @@ export async function POST(req: Request) {
 
   if (body.action === 'reschedule' && body.newStartsAt) {
     const starts = new Date(body.newStartsAt);
+    if (Number.isNaN(starts.getTime())) return NextResponse.json({ ok: false, reason: 'bad_time' }, { status: 400 });
+    // The WhatsApp assistant moves calls to the customer's own time on a 15-minute grid.
+    const assistant = isAssistantRequest(req, ['reschedule', body.token || '', starts.toISOString()]);
     const ends = new Date(starts.getTime() + member.slot_minutes * 60000);
     // validate new slot (excluding this meeting itself from busy)
     const { data: busyRows } = await db.from('meetings')
@@ -63,10 +67,11 @@ export async function POST(req: Request) {
       .lte('starts_at', new Date(starts.getTime() + 24 * 3600 * 1000).toISOString());
     const valid = computeSlots({
       tz: member.timezone, workingHours: member.working_hours as WorkingHours,
-      slotMinutes: member.slot_minutes, stepMinutes: member.slot_step_minutes ?? 30,
-      bufferMinutes: member.buffer_minutes,
+      slotMinutes: member.slot_minutes, stepMinutes: assistant ? ASSISTANT_STEP_MINUTES : member.slot_step_minutes ?? 30,
+      bufferMinutes: assistant ? 0 : member.buffer_minutes,
       fromUtc: new Date(starts.getTime() - 1), toUtc: new Date(starts.getTime() + 1 + member.slot_minutes * 60000),
       busy: (busyRows || []).map((b) => ({ start: new Date(b.starts_at), end: new Date(b.ends_at) })),
+      overlapMinutes: assistant ? ASSISTANT_OVERLAP_MINUTES : undefined,
     }).some((s) => s.getTime() === starts.getTime());
     if (!valid) return NextResponse.json({ ok: false, reason: 'slot_taken' }, { status: 409 });
 
