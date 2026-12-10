@@ -2,6 +2,7 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { computeSlots, type WorkingHours } from '@/lib/scheduler/slots';
+import { loadExternalBusy } from '@/lib/scheduler/external-busy';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -54,12 +55,17 @@ export async function GET(req: Request, { params }: { params: Promise<{ slug: st
     dateOverrides[String(r.on_date).slice(0, 10)] = (r.windows || []) as [string, string][];
   }
 
+  // meetings held in Taskorra (migration 134): never offered over
+  const blocked = await loadExternalBusy(admin, member.id,
+    new Date(from.getTime() - 24 * 3600 * 1000), new Date(to.getTime() + 24 * 3600 * 1000));
+
   const slots = computeSlots({
     tz: member.timezone, workingHours: member.working_hours as WorkingHours,
     slotMinutes: member.slot_minutes, stepMinutes: member.slot_step_minutes ?? 30,
     bufferMinutes: member.buffer_minutes,
     fromUtc: from, toUtc: to,
     busy: (busyRows || []).map((b) => ({ start: new Date(b.starts_at), end: new Date(b.ends_at) })),
+    blocked,
     minNoticeMinutes: member.min_notice_minutes ?? 60,
     dateOverrides,
     dailyCap: member.daily_meeting_cap ?? undefined,

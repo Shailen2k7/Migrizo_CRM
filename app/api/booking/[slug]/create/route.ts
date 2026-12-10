@@ -5,9 +5,9 @@ import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import webpush from 'web-push';
 import { computeSlots, type WorkingHours } from '@/lib/scheduler/slots';
+import { loadExternalBusy } from '@/lib/scheduler/external-busy';
 import { renderMeetingEmail, type ReminderKind } from '@/lib/email/meeting-emails';
 import { randomBytes } from 'crypto';
-import { isAssistantRequest, ASSISTANT_STEP_MINUTES, ASSISTANT_OVERLAP_MINUTES } from '@/lib/scheduler/assistant-pass';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -39,9 +39,6 @@ export async function POST(req: Request, { params }: { params: Promise<{ slug: s
 
   // Re-validate the chosen slot is genuinely free (race-safe enough for Phase 1).
   const starts = new Date(body.startsAt);
-  if (Number.isNaN(starts.getTime())) return NextResponse.json({ ok: false, reason: 'bad_time' }, { status: 400 });
-  // The WhatsApp assistant books at the customer's own time on a 15-minute grid.
-  const assistant = isAssistantRequest(req, [slug, starts.toISOString(), email]);
   const ends = new Date(starts.getTime() + member.slot_minutes * 60000);
   const { data: busyRows } = await admin.from('meetings')
     .select('starts_at, ends_at').eq('member_id', member.id).eq('status', 'upcoming')
@@ -59,6 +56,10 @@ export async function POST(req: Request, { params }: { params: Promise<{ slug: s
     dateOverrides[String(r.on_date).slice(0, 10)] = (r.windows || []) as [string, string][];
   }
 
+  // meetings held in Taskorra (migration 134): a stale tab can't book over them
+  const blocked = await loadExternalBusy(admin, member.id,
+    new Date(starts.getTime() - 24 * 3600 * 1000), new Date(starts.getTime() + 24 * 3600 * 1000));
+
   const horizonMs = (member.max_days_ahead ?? 30) * 24 * 3600 * 1000;
   if (starts.getTime() > Date.now() + horizonMs) {
     return NextResponse.json({ ok: false, reason: 'too_far_ahead' }, { status: 409 });
@@ -66,14 +67,14 @@ export async function POST(req: Request, { params }: { params: Promise<{ slug: s
 
   const valid = computeSlots({
     tz: member.timezone, workingHours: member.working_hours as WorkingHours,
-    slotMinutes: member.slot_minutes, stepMinutes: assistant ? ASSISTANT_STEP_MINUTES : member.slot_step_minutes ?? 30,
-    bufferMinutes: assistant ? 0 : member.buffer_minutes,
+    slotMinutes: member.slot_minutes, stepMinutes: member.slot_step_minutes ?? 30,
+    bufferMinutes: member.buffer_minutes,
     fromUtc: new Date(starts.getTime() - 1), toUtc: new Date(starts.getTime() + 1 + member.slot_minutes * 60000),
     busy: (busyRows || []).map((b) => ({ start: new Date(b.starts_at), end: new Date(b.ends_at) })),
+    blocked,
     minNoticeMinutes: member.min_notice_minutes ?? 60,
     dateOverrides,
     dailyCap: member.daily_meeting_cap ?? undefined,
-    overlapMinutes: assistant ? ASSISTANT_OVERLAP_MINUTES : undefined,
   }).some((s) => s.getTime() === starts.getTime());
   if (!valid) return NextResponse.json({ ok: false, reason: 'slot_taken' }, { status: 409 });
 

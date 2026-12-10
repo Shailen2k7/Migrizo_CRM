@@ -59,6 +59,12 @@ export interface SlotQuery {
   fromUtc: Date;                    // range start (inclusive)
   toUtc: Date;                      // range end (exclusive)
   busy: { start: Date; end: Date }[]; // existing meetings (UTC)
+  /**
+   * Time taken elsewhere (meetings in Taskorra). Blocks slots exactly like a
+   * booked meeting, gap included, but is not a booking: it never counts
+   * towards dailyCap.
+   */
+  blocked?: { start: Date; end: Date }[];
   minNoticeMinutes?: number;        // default 60 — nobody can book 5 minutes ahead
   /**
    * One-off exceptions, keyed by local date 'YYYY-MM-DD' in the member's own
@@ -73,13 +79,6 @@ export interface SlotQuery {
    * Six discovery calls in a day is not a working day. Undefined = no cap.
    */
   dailyCap?: number;
-  /**
-   * Off for the public page. When set (the WhatsApp assistant booking at the
-   * customer's own time), a slot may run into ONE existing call by at most this
-   * many minutes: a call at 1:00 still allows 12:45 or 1:15, but 1:15 is not
-   * allowed when both 1:00 and 1:30 are taken, and 1:00 itself never is.
-   */
-  overlapMinutes?: number;
 }
 
 /** All free slot start times (UTC) inside the range. */
@@ -89,7 +88,7 @@ export function computeSlots(q: SlotQuery): Date[] {
   // here as well as in the database — a bad row must never hang the page.
   const step = Math.max(5, Math.min(240, q.stepMinutes || q.slotMinutes));
   const minStart = new Date(Date.now() + (q.minNoticeMinutes ?? 60) * 60000);
-  const buffered = q.busy.map((b) => ({
+  const buffered = [...q.busy, ...(q.blocked || [])].map((b) => ({
     start: new Date(b.start.getTime() - q.bufferMinutes * 60000),
     end: new Date(b.end.getTime() + q.bufferMinutes * 60000),
   }));
@@ -130,12 +129,7 @@ export function computeSlots(q: SlotQuery): Date[] {
       const end = zonedToUtc(q.tz, y, m, d, ch, cm);
       while (t.getTime() + q.slotMinutes * 60000 <= end.getTime()) {
         const slotEnd = new Date(t.getTime() + q.slotMinutes * 60000);
-        const overlaps = buffered
-          .map((b) => Math.min(slotEnd.getTime(), b.end.getTime()) - Math.max(t.getTime(), b.start.getTime()))
-          .filter((o) => o > 0);
-        const clash = q.overlapMinutes
-          ? overlaps.length > 1 || overlaps.some((o) => o > q.overlapMinutes! * 60000)
-          : overlaps.length > 0;
+        const clash = buffered.some((b) => t < b.end && slotEnd > b.start);
         if (!clash && t >= minStart && t >= q.fromUtc && t < q.toUtc) {
           out.push(new Date(t));
           remaining -= 1;

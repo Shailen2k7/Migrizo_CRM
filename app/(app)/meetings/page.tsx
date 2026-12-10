@@ -19,6 +19,13 @@ interface Meeting {
   starts_at: string; ends_at: string; status: string; notes: string | null;
   meet_link: string | null; manage_token: string; created_at: string;
 }
+/**
+ * A meeting held in Taskorra (migration 134). Shown on the calendar so the day
+ * reads true, and the booking page never offers its time. Not a client meeting:
+ * no drawer, no status, no stats.
+ */
+interface BusyBlock { id: string; member_id: string; title: string; kind: string; starts_at: string; ends_at: string; }
+const BUSY_STYLE = { fg: '#0F766E', bg: '#E6F6F4' };
 /** Choices for the gap kept free around every call (Calendar settings). */
 const GAP_OPTIONS = [15, 30, 45, 60];
 
@@ -46,6 +53,8 @@ export default function MeetingsPage() {
   const [meetings, setMeetings] = useState<Meeting[]>([]);
   const [members, setMembers] = useState<Member[]>([]);
   const [resched, setResched] = useState<{ meeting_id: string; created_at: string }[]>([]);
+  const [busy, setBusy] = useState<BusyBlock[]>([]);
+  const [busyAll, setBusyAll] = useState(false);
   const [view, setView] = useState<'list' | 'day' | 'week' | 'month'>('list');
   const [anchor, setAnchor] = useState(() => new Date());
   const [selected, setSelected] = useState<Meeting | null>(null);
@@ -80,6 +89,16 @@ export default function MeetingsPage() {
       setMeetings((msRes.data as Meeting[]) || []);
       setMembers((memRes.data as Member[]) || []);
       setResched(((reRes.data as { meeting_id: string; created_at: string }[]) || []));
+      // Taskorra meetings: a nice-to-have, so a missing table (migration 134 not
+      // run yet) or any error just leaves them out
+      try {
+        const bRes = await supabase.from('external_busy')
+          .select('id, member_id, title, kind, starts_at, ends_at')
+          .eq('workspace_id', workspace.id)
+          .gte('ends_at', new Date(Date.now() - 90 * 24 * 3600 * 1000).toISOString())
+          .order('starts_at', { ascending: true }).limit(3000);
+        setBusy(bRes.error ? [] : ((bRes.data as BusyBlock[]) || []));
+      } catch { setBusy([]); }
     } catch (err) {
       setLoadError(err instanceof Error ? err.message : 'Could not load meetings. Please try again.');
       setMeetings([]);
@@ -134,6 +153,15 @@ export default function MeetingsPage() {
     [meetings, whoFilter]);
 
   const meetingsOn = (d: Date) => visible.filter((m) => sameDay(new Date(m.starts_at), d));
+  // Taskorra meetings for the same people — minus any that are this CRM's own
+  // booking showing up again (Taskorra already holds a copy of CRM meetings)
+  const visibleBusy = useMemo(() => {
+    const own = new Set(meetings.filter((m) => m.status === 'upcoming').map((m) => `${m.member_id}|${new Date(m.starts_at).getTime()}|${new Date(m.ends_at).getTime()}`));
+    return busy.filter((b) => (whoFilter === 'all' || b.member_id === whoFilter)
+      && !own.has(`${b.member_id}|${new Date(b.starts_at).getTime()}|${new Date(b.ends_at).getTime()}`));
+  }, [busy, meetings, whoFilter]);
+  const busyOn = (d: Date) => visibleBusy.filter((b) => sameDay(new Date(b.starts_at), d));
+  const busyAhead = visibleBusy.filter((b) => new Date(b.ends_at) >= new Date() && new Date(b.starts_at) <= new Date(Date.now() + 14 * 24 * 3600 * 1000));
   const upcoming = visible.filter((m) => m.status === 'upcoming' && new Date(m.starts_at) >= new Date(Date.now() - 30 * 60000));
 
   // Full history — searchable, filterable, paginated. Every meeting ever
@@ -237,6 +265,30 @@ export default function MeetingsPage() {
             {upcoming.map((m) => <MeetingRow key={m.id} m={m} member={memberById.get(m.member_id)} onOpen={() => setSelected(m)} fmtDay={fmtDay} fmtTime={fmtTime} />)}
           </div>
 
+          {busyAhead.length > 0 && (
+            <div className="mb-8">
+              <div className="mb-2 flex flex-wrap items-baseline gap-x-2.5">
+                <h2 className="text-[13px] font-bold text-muted uppercase tracking-wide">In Taskorra · next 14 days ({busyAhead.length})</h2>
+                <span className="text-[11.5px] text-faint">Your booking page never offers these times</span>
+              </div>
+              <div className="panel divide-y divide-border">
+                {(busyAll ? busyAhead : busyAhead.slice(0, 6)).map((b) => (
+                  <div key={b.id} className="flex items-center gap-3 px-3.5 py-2.5 text-[12.5px]">
+                    <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: BUSY_STYLE.fg }} />
+                    <span className="w-[150px] shrink-0 text-muted">{fmtDay(b.starts_at)} · {fmtTime(b.starts_at)}</span>
+                    <span className="min-w-0 flex-1 truncate font-medium text-ink">{b.kind === 'busy' ? 'Busy (calendar)' : b.title}</span>
+                    {members.length > 1 && <span className="hidden shrink-0 text-faint sm:inline">{memberById.get(b.member_id)?.display_name}</span>}
+                  </div>
+                ))}
+              </div>
+              {busyAhead.length > 6 && (
+                <button onClick={() => setBusyAll((v) => !v)} className="mt-2 text-[12px] font-semibold text-indigo hover:underline">
+                  {busyAll ? 'Show fewer' : `Show all ${busyAhead.length}`}
+                </button>
+              )}
+            </div>
+          )}
+
           {/* ── Full history: search + status filter + pagination ── */}
           <div className="mb-2 flex flex-wrap items-center gap-2.5">
             <h2 className="text-[13px] font-bold text-muted uppercase tracking-wide">History ({history.length})</h2>
@@ -295,7 +347,11 @@ export default function MeetingsPage() {
         <div className={cn('grid gap-2', view === 'day' ? 'grid-cols-1' : view === 'week' ? 'grid-cols-2 sm:grid-cols-7' : 'grid-cols-7')}>
           {view === 'month' && ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((d) => <div key={d} className="text-[11px] font-bold text-muted text-center">{d}</div>)}
           {daysFor.map((d, i) => {
-            const list = meetingsOn(d);
+            // CRM bookings and Taskorra meetings together, in time order
+            const list = [
+              ...meetingsOn(d).map((m) => ({ at: m.starts_at, m, b: null as BusyBlock | null })),
+              ...busyOn(d).map((b) => ({ at: b.starts_at, m: null as Meeting | null, b })),
+            ].sort((x, y) => new Date(x.at).getTime() - new Date(y.at).getTime());
             const isToday = sameDay(d, new Date());
             const inMonth = view !== 'month' || d.getMonth() === anchor.getMonth();
             return (
@@ -304,11 +360,21 @@ export default function MeetingsPage() {
                   {view === 'month' ? d.getDate() : new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric' }).format(d)}
                 </div>
                 <div className="space-y-1">
-                  {list.slice(0, view === 'day' ? 50 : 3).map((m) => {
-                    const s = STATUS_META[m.status] || STATUS_META.upcoming;
+                  {list.slice(0, view === 'day' ? 50 : 3).map(({ m, b }) => {
+                    if (b) {
+                      const label = b.kind === 'busy' ? 'Busy' : b.title;
+                      return (
+                        <div key={b.id} title={`In Taskorra · ${fmtTime(b.starts_at)}–${fmtTime(b.ends_at)} · ${label}${members.length > 1 ? ` · ${memberById.get(b.member_id)?.display_name || ''}` : ''}`}
+                          className="w-full rounded-md px-1.5 py-1 text-[10.5px] font-semibold truncate border border-dashed" style={{ background: BUSY_STYLE.bg, color: BUSY_STYLE.fg, borderColor: '#99D5CE' }}>
+                          {fmtTime(b.starts_at)} · {label}
+                        </div>
+                      );
+                    }
+                    const mm = m as Meeting;
+                    const s = STATUS_META[mm.status] || STATUS_META.upcoming;
                     return (
-                      <button key={m.id} onClick={() => setSelected(m)} className="w-full text-left rounded-md px-1.5 py-1 text-[10.5px] font-semibold truncate" style={{ background: s.bg, color: s.fg }}>
-                        {fmtTime(m.starts_at)} · {m.client_name}
+                      <button key={mm.id} onClick={() => setSelected(mm)} className="w-full text-left rounded-md px-1.5 py-1 text-[10.5px] font-semibold truncate" style={{ background: s.bg, color: s.fg }}>
+                        {fmtTime(mm.starts_at)} · {mm.client_name}
                       </button>
                     );
                   })}
