@@ -38,7 +38,21 @@ function VisaTag({ visa }: { visa: string | null }) {
   );
 }
 
-type Segment = 'all' | 'spotlight' | 'offer' | 'not_responding' | LeadStage;
+type Segment = 'all' | 'spotlight' | 'offer' | 'not_responding' | 'australia' | LeadStage;
+
+// Leads from the Australia Meta campaigns (AUS_…). The tag is set by the
+// database (migration 135) from the campaign / ad / form name; these leads are
+// kept out of the GTV emails until an Australia track exists.
+const isAustralia = (l: Lead) => (l.tags || []).includes('australia');
+
+function AusTag() {
+  return (
+    <span className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-bold tracking-wide"
+      style={{ background: '#E3F4EA', color: '#00632E' }} title="Australia campaign lead — not sent GTV emails">
+      <span className="w-1.5 h-1.5 rounded-full" style={{ background: '#00843D' }} />AUS
+    </span>
+  );
+}
 
 // "Not responding" comes from TWO places, and the filter shows both.
 //
@@ -113,12 +127,13 @@ export function LeadsTable({ initialSegment = 'all', initialPage = 1, onRowClick
     if (segment === 'spotlight') return base.filter((l) => l.is_spotlight);
     if (segment === 'offer') return base.filter(hasOffer);
     if (segment === 'not_responding') return base.filter(isNotResponding);
+    if (segment === 'australia') return base.filter(isAustralia);
     return base.filter((l) => l.stage === segment);
   }, [leads, segment, dashFilter]);
 
   const counts = useMemo(() => {
     const c: Record<Segment, number> = {
-      all: leads.length, spotlight: 0, offer: 0, not_responding: 0,
+      all: leads.length, spotlight: 0, offer: 0, not_responding: 0, australia: 0,
       hot: 0, highly_eligible: 0, eligible: 0, cold: 0,
       mr_coming_soon: 0, invoice_sent: 0, won: 0, junk: 0,
     };
@@ -128,6 +143,7 @@ export function LeadsTable({ initialSegment = 'all', initialPage = 1, onRowClick
       c[l.stage] = (c[l.stage] || 0) + 1;
       if (l.is_spotlight) c.spotlight += 1;
       if (hasOffer(l)) c.offer += 1;
+      if (isAustralia(l)) c.australia += 1;
       if (l.stage !== 'not_responding' && isNotResponding(l)) c.not_responding += 1;
     });
     return c;
@@ -152,6 +168,7 @@ export function LeadsTable({ initialSegment = 'all', initialPage = 1, onRowClick
               <div className="font-semibold text-ink leading-tight text-[13.5px]">{l.full_name}</div>
               <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
                 <VisaTag visa={l.visa_type} />
+                {isAustralia(l) && <AusTag />}
                 {hasOffer(l) && (
                   <span
                     title={offerLabel(l)}
@@ -329,6 +346,20 @@ const segments: ('all' | LeadStage)[] = ['all', ...STAGE_ORDER.filter(
           <Tag className="w-3 h-3" style={{ marginRight: 4 }} />Special offer
           <span className="count" style={segment === 'offer' ? { background: 'rgba(255,255,255,0.25)', color: '#fff' } : undefined}>{counts.offer}</span>
         </button>
+        {/* Australia campaign leads. Shown only once there are some. */}
+        {counts.australia > 0 && (
+          <button
+            onClick={() => pickSegment('australia')}
+            className={cn('filter-chip', segment === 'australia' && 'active')}
+            title="Leads from the Australia Meta campaigns — not sent GTV emails"
+            style={segment === 'australia'
+              ? { background: '#00843D', color: '#fff', borderColor: '#00843D' }
+              : { background: '#E3F4EA', color: '#00632E', borderColor: '#BFE3CD' }}
+          >
+            <span className="chip-dot" style={{ background: segment === 'australia' ? '#fff' : '#00843D', marginRight: 4 }} />Australia
+            <span className="count" style={segment === 'australia' ? { background: 'rgba(255,255,255,0.25)', color: '#fff' } : undefined}>{counts.australia}</span>
+          </button>
+        )}
         <button
           onClick={() => pickSegment('not_responding')}
           className={cn('filter-chip', segment === 'not_responding' && 'active')}

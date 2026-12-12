@@ -686,6 +686,12 @@ export function LeadDrawer({ leadId, onClose, onRecordPayment }: Props) {
                             WEBSITE
                           </span>
                         )}
+                        {(effectiveLead.tags || []).includes('australia') && (
+                          <span className="inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold" style={{ background: '#E3F4EA', color: '#00632E' }}
+                            title="From an Australia Meta campaign — not sent GTV emails">
+                            AUSTRALIA
+                          </span>
+                        )}
                       </div>
                     </Row>
                     <Row label="Phone">

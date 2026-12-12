@@ -35,7 +35,7 @@ leads — one row per person. id (uuid), full_name, phone (free-form: "+91 98765
   eligibility — highly_eligible | eligible | not_eligible | others | NULL (NULL = not reviewed yet)
   eligibility_source — who decided: manual (a team member picked it) | whatsapp (the verdict message sent on WhatsApp) | rule (automatic, from category + willingness to pay) | ai (AI read the CV) | derived (from old stage history). eligibility_at, eligibility_by (user id).
   investment_readiness — "willingness to pay" (WTP) from the form: yes | maybe | no
-  source — 'Meta Ads' (most), 'Google Ads', 'Website Popup', 'WhatsApp Form', or NULL. tags text[] (e.g. meta-lead, cold-p1, gtv-qualified)
+  source — 'Meta Ads' (most), 'Google Ads', 'Website Popup', 'WhatsApp Form', or NULL. tags text[] (e.g. meta-lead, cold-p1, gtv-qualified; 'australia' = came from an Australia Meta campaign such as AUS_PR_Dec26 — these want Australia, not the UK, and get no GTV emails)
   score (int), is_spotlight (bool), owner_id (user id, mostly NULL)
   created_at (when the lead arrived), updated_at, last_touched_at, next_follow_up, snooze_until, retired_at, won_at
   last_note, last_note_at, last_note_author_id — a copy of the newest note
