@@ -71,8 +71,8 @@ export async function runWorkspace(db: SupabaseClient, s: CallSettings, opts: { 
           ? 'Shailen has reviewed their profile and it looks strong: highly eligible.'
           : 'Shailen has reviewed their profile and it looks eligible.',
         fee_line: offerPhones.has(row.phone_e164)
-          ? "Migrizo's professional fee is £2,000 for them, because they received the New Year offer of £1,000 off (normally £3,000), paid in instalments."
-          : "Migrizo's professional fee is £3,000, paid in instalments.",
+          ? "Migrizo's professional fee is £2,000 for them, because they received the New Year offer of £1,000 off the usual £3,000. It is paid in instalments; Shailen confirms the exact split on the call. If they ask when the offer ends, say it is for a limited period; never give a date."
+          : "Migrizo's professional fee is a fixed £3,000, paid in four instalments as the work progresses: £500 at the start, £1,000, £1,000, and £500 at endorsement submission.",
       };
       const call = await retell<RetellCall>('/v2/create-phone-call', {
         method: 'POST',

@@ -31,8 +31,23 @@ interface CallRow {
   is_test: boolean; status: string; created_by: string | null; meeting_id: string | null;
 }
 
+// A person takes a moment to look at a calendar. The calendar answers in a
+// fraction of a second, so these replies are held back a little (the caller
+// hears a quiet typing sound meanwhile) instead of arriving instantly.
+const THINK_MS: Record<string, number> = { check_availability: 2200, book_call: 1800 };
+
 export async function POST(req: Request) {
+  const t0 = Date.now();
   const raw = await req.text();
+  let toolName = '';
+  try { toolName = String(JSON.parse(raw)?.name || ''); } catch { /* handled below */ }
+  const res = await handle(req, raw);
+  const left = (THINK_MS[toolName] || 0) - (Date.now() - t0);
+  if (res.status === 200 && left > 0) await new Promise((r) => setTimeout(r, left));
+  return res;
+}
+
+async function handle(req: Request, raw: string): Promise<Response> {
   if (!verifyRetell(raw, req.headers.get('x-retell-signature'))) {
     return NextResponse.json({ ok: false }, { status: 401 });
   }
