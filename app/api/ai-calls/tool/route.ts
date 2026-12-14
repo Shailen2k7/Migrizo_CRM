@@ -29,12 +29,18 @@ const say = (text: string) => new NextResponse(text, { status: 200, headers: { '
 
 interface CallRow {
   id: string; workspace_id: string; lead_id: string | null; name: string | null; phone_e164: string;
-  is_test: boolean; status: string; created_by: string | null; meeting_id: string | null;
+  is_test: boolean; status: string; created_by: string | null; meeting_id: string | null; callback_note: string | null;
 }
 
 // A person takes a moment to look at a calendar. The calendar answers in a
 // fraction of a second, so these replies are held back a little (after the
 // "let me check" line) instead of arriving instantly.
+/** Keeps any "For Shailen: …" notes from earlier in the call when the main note changes. */
+function keepNotes(main: string, prev: unknown): string {
+  const notes = String(prev || '').split(' | ').filter((x) => x.startsWith('For Shailen:'));
+  return [main, ...notes].join(' | ').slice(0, 900);
+}
+
 const THINK_MS: Record<string, number> = { check_availability: 1800, book_call: 1500 };
 
 export async function POST(req: Request) {
@@ -67,7 +73,7 @@ async function handle(req: Request, raw: string, name: string): Promise<Response
   let row: CallRow | null = null;
   const aiCallId = /^[0-9a-f-]{36}$/i.test(args.ai_call_id || '') ? args.ai_call_id! : null;
   if (aiCallId) {
-    const { data } = await db.from('ai_calls').select('id, workspace_id, lead_id, name, phone_e164, is_test, status, created_by, meeting_id')
+    const { data } = await db.from('ai_calls').select('id, workspace_id, lead_id, name, phone_e164, is_test, status, created_by, meeting_id, callback_note')
       .eq('id', aiCallId).maybeSingle();
     row = (data as CallRow) || null;
   }
@@ -150,7 +156,7 @@ async function handle(req: Request, raw: string, name: string): Promise<Response
         const when = args.callback_time ? parseLocal(tz, args.callback_time) : null;
         if (test) return say(when ? `Noted. We will call back on ${sayWhen(tz, when)}.` : 'Noted. The team will follow up with them.');
         await db.from('ai_calls').update({
-          outcome: 'callback_requested', callback_note: when ? `${sayWhen(tz, when)}: ${note}` : note, updated_at: new Date().toISOString(),
+          outcome: 'callback_requested', callback_note: keepNotes(when ? `${sayWhen(tz, when)}: ${note}` : note, row!.callback_note), updated_at: new Date().toISOString(),
         }).eq('id', row!.id);
         // A real time within the next week → put a call back on the list for then.
         if (when && when.getTime() > Date.now() + 10 * 60000 && when.getTime() < Date.now() + 7 * 86400000 && row!.lead_id) {
@@ -164,11 +170,21 @@ async function handle(req: Request, raw: string, name: string): Promise<Response
         return say('Noted. The team will follow up with them.');
       }
 
+      case 'note_for_shailen': {
+        const note = String(args.note || '').replace(/\s+/g, ' ').trim().slice(0, 300);
+        if (!note) return say('Noted.');
+        if (test) return say('Noted for Shailen.');
+        const prev = String(row!.callback_note || '');
+        const merged = prev ? `${prev} | For Shailen: ${note}` : `For Shailen: ${note}`;
+        await db.from('ai_calls').update({ callback_note: merged.slice(0, 900), updated_at: new Date().toISOString() }).eq('id', row!.id);
+        return say('Noted for Shailen.');
+      }
+
       case 'mark_not_interested': {
         const reason = String(args.reason || 'not interested').slice(0, 200);
         if (test) return say('Noted. No more follow-ups.');
         await db.from('ai_calls').update({
-          outcome: /wrong/i.test(reason) ? 'wrong_number' : 'not_interested', callback_note: reason, updated_at: new Date().toISOString(),
+          outcome: /wrong/i.test(reason) ? 'wrong_number' : 'not_interested', callback_note: keepNotes(reason, row!.callback_note), updated_at: new Date().toISOString(),
         }).eq('id', row!.id);
         // Cancel anything else queued for them, and stop the WhatsApp call chase.
         if (row!.lead_id) {

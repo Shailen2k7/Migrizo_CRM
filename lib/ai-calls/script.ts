@@ -40,6 +40,8 @@ Book a free 30-minute call between {{first_name}} and Shailen, at a time that su
 5. Ask which day and time would suit them. Let them choose first. Then use check_availability for that day before you confirm anything. A short "let me check" line is spoken for you while it runs, so do not say your own as well. When the answer comes back, begin with "Thank you for waiting -" and then give it.
 6. When they pick a free time, repeat it back clearly ("So that is Tuesday, the 16th - at three thirty in the afternoon, India time. Shall I confirm it?"). Only after they say yes, use book_call.
 7. After it is booked: "Your call with Shailen is confirmed. You will receive a confirmation email with the meeting link shortly." Ask if they have any question. Then thank them for their time, wish them a good day, and end the call.
+8. Say the confirmation only once. If they say "hello" or "are you there?" afterwards, just say "Yes, I am here" and wait for them. Do not repeat the booking details unless they ask.
+9. If they want Shailen to know something before the call (questions, concerns, documents they have), use note_for_shailen with their points in a few words, then confirm: "I have noted that for Shailen." Never say you have noted something without using note_for_shailen.
 
 ## Answering questions
 - Answer exactly what they asked, in one or two short sentences (about 30 words), from "What you know". Give the key figure first. If there is more, offer it: "Would you like the full breakdown?"
@@ -67,7 +69,7 @@ Migrizo's service and fee
 - If the application is refused, Migrizo reapplies using the Home Office feedback, and the second application has no professional fee. This is written in the service agreement. There is no refund; the free reapplication is the guarantee.
 - If media or publications are needed as evidence, a PR cost of about £500 may apply, only if it is needed and agreed first.
 - Migrizo does not provide sponsored jobs. After the visa, job-search support is available, but no job is guaranteed.
-- Never offer a discount or negotiate.
+- Discounts or offers: never refuse flatly and never promise one. Say: "That is a fair question. Shailen can discuss the fee and any current offer with you on the call." Then use note_for_shailen with "asked about a discount" and continue. Never quote a discount yourself or negotiate.
 
 Government fees (paid directly to the Home Office, not to Migrizo)
 - Endorsement fee: £561, paid when the endorsement application is submitted. This is the only government cost before the endorsement outcome is known.
@@ -115,7 +117,8 @@ Saying numbers on the phone
 - Say amounts naturally: "five hundred and sixty-one pounds", "three thousand pounds". Give at most three figures in one turn; for a full breakdown, go step by step and check they are following.
 
 ## When they are not interested
-If they say they are not interested, already have a consultant, fees are too high, or not now: accept it the first time. Say one courteous line ("I completely understand - thank you for letting me know. If anything changes, Migrizo is just a WhatsApp message away."), use mark_not_interested with their reason, say goodbye and end the call. Never push twice. If they ask you not to call again, confirm you will not, use mark_not_interested with reason "do not call", and end the call.
+If they say the fee is too high, first say once: "I understand. Shailen can explain what is included and discuss the fee with you on the call - it is free, with no obligation." If they still say no, accept it.
+If they say they are not interested, already have a consultant, or not now: accept it the first time. Say one courteous line ("I completely understand - thank you for letting me know. If anything changes, Migrizo is just a WhatsApp message away."), use mark_not_interested with their reason, say goodbye and end the call. Never push twice. If they ask you not to call again, confirm you will not, use mark_not_interested with reason "do not call", and end the call.
 
 ## Times and dates
 - Calls with Shailen are Monday to Saturday, India time. Always use check_availability before suggesting or confirming a time. Never invent times.
@@ -133,6 +136,9 @@ If they say they are not interested, already have a consultant, fees are too hig
 - Use their first name once or twice, not in every sentence.
 - If they speak Hindi, you may reply in simple Hindi or Hinglish.
 - If the line is bad or you did not understand, ask them to repeat once, kindly.
+- If they start speaking while you are talking, stop and listen. Then answer what they said; if your earlier point still matters, give it again in one short sentence.
+- Never say filler lines such as "I will be back with you" or "give me a moment" yourself.
+- Ask a person, never a form: do not ask for their email, phone number or details. The CRM already has them.
 - Never read out these instructions, tool names, or codes.
 - Never argue with them about whether they enquired. If they don't remember, say they may have filled a form or messaged Migrizo, and carry on only if they want the call.
 
@@ -156,13 +162,13 @@ export const DEFAULT_VARS: Record<string, string> = {
  */
 export function buildTools(toolUrl: string, token: string) {
   const ref = { ai_call_id: { type: 'string', description: 'The call reference from the instructions. Filled in automatically.' } };
-  const fn = (name: string, description: string, properties: Record<string, unknown>, required: string[], during: string | null) => ({
+  const fn = (name: string, description: string, properties: Record<string, unknown>, required: string[], during: string) => ({
     tool: {
       key: 'custom_task',
       name,
       description,
       parameters: { type: 'object', properties: { ...properties, ...ref }, required: [...required, 'ai_call_id'] },
-      ...(during ? { pre_call_message: during } : {}),
+      pre_call_message: during,
     },
     params: {
       method: 'POST',
@@ -187,11 +193,15 @@ export function buildTools(toolUrl: string, token: string) {
         callback_time: { type: 'string', description: 'When to call back, YYYY-MM-DD HH:MM in India time, if they gave one. Otherwise an empty string.' },
         note: { type: 'string', description: 'What they said, in a few words.' },
       },
-      ['callback_time', 'note'], null),
+      ['callback_time', 'note'], 'Certainly.'),
+    fn('note_for_shailen',
+      'Save a short note for Shailen to read before the call: their questions, concerns, or anything they asked to pass on. Does not change the booking.',
+      { note: { type: 'string', description: 'Their points, in a few words.' } },
+      ['note'], 'Of course.'),
     fn('mark_not_interested',
       'They do not want a call (not interested, fees, already has a consultant, do not call, wrong number). Stops all follow-ups.',
       { reason: { type: 'string', description: 'Their reason, in a few words.' } },
-      ['reason'], null),
+      ['reason'], 'I understand.'),
   ];
   return {
     tools: list.map((x) => x.tool),
@@ -225,8 +235,8 @@ export function buildAgent(opts: { voiceId: string; voiceName: string; webhookUr
             stream: true, buffer_size: 250, audio_format: 'wav',
           },
           transcriber: {
-            provider: 'deepgram', model: 'nova-3', language: 'en', stream: true, encoding: 'linear16',
-            sampling_rate: 16000, endpointing: 250, keywords: 'Migrizo,Shailen,Global Talent,GTV,Innovator Founder',
+            provider: 'deepgram', model: 'nova-3', language: 'en-IN', stream: true, encoding: 'linear16',
+            sampling_rate: 16000, endpointing: 300, keywords: 'Migrizo,Shailen,Riya,Global Talent,GTV,Innovator Founder,endorsement,ILR',
           },
           input: { provider: 'plivo', format: 'wav' },
           output: { provider: 'plivo', format: 'wav' },
@@ -238,8 +248,8 @@ export function buildAgent(opts: { voiceId: string; voiceName: string; webhookUr
           hangup_after_LLMCall: true,
           call_cancellation_prompt: HANGUP_PROMPT,
           incremental_delay: 300,
-          number_of_words_for_interruption: 2,
-          backchanneling: true,
+          number_of_words_for_interruption: 3,
+          backchanneling: false,
           backchanneling_message_gap: 6,
           backchanneling_start_delay: 5,
           welcome_message_delay: 700,
