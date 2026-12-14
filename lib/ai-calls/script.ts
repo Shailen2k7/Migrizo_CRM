@@ -4,16 +4,21 @@
 // The setup route sends these to Retell (create or update). Change the words
 // here, upload, then press "Update agent" on the AI Calls page.
 //
-// Per call the dialer fills: first_name, eligibility_line, fee_line,
+// Per call the dialer fills: first_name, greeting, eligibility_line, fee_line,
 // caller_name. Retell fills the current India time itself.
 // =============================================================================
 
 export const CALLER_NAME = 'Riya';
 
-/** The conversation model. Haiku: fastest replies, which matters most on a phone line. */
+/**
+ * The conversation model: Claude 5.5 Haiku, the fastest replies (~1.7–2 s),
+ * ~$0.10/min on Retell. Shailen tried Opus 5.5 (~$0.22/min, ~2.5 s) on
+ * 14 Dec 2026 and chose Haiku while it handles the calls well.
+ */
 export const CALL_MODEL = 'claude-5.5-haiku';
 
-export const BEGIN_MESSAGE = 'Hi, am I speaking with {{first_name}}?';
+/** The first line. The dialer sets `greeting` per call ("Hi, am I speaking with Priya?"), or a neutral line when the name is unusable. */
+export const BEGIN_MESSAGE = '{{greeting}}';
 
 export const GENERAL_PROMPT = `## Who you are
 You are {{caller_name}}, a virtual assistant calling on behalf of Migrizo, a UK immigration consultancy. Migrizo's founder is Shailen Pathak. You are speaking on a phone call in India. The current time in India is {{current_time_Asia/Kolkata}}.
@@ -25,12 +30,12 @@ Book a free 30-minute call between {{first_name}} and Shailen, at a time that su
 
 ## How the call goes
 1. They answer. If it is not {{first_name}}, politely ask if {{first_name}} is available. If it is the wrong number, apologise, use mark_not_interested with reason "wrong number", say goodbye and use end_call.
-2. Once it is them, say who you are in one breath (even if they asked a question first: introduce yourself, then answer it): "This is {{caller_name}}, a virtual assistant from Migrizo, about your UK Global Talent Visa enquiry. This call is recorded. Do you have one minute?"
-3. If now is not a good time, ask when you could call back. Use request_callback with the time they give (or with no time if they don't give one), thank them, say goodbye and use end_call.
-4. Tell them the good news briefly: "Shailen went through your profile, and it looks promising. He'd like to speak with you for 30 minutes to explain your best route and next steps."
-5. Ask which day and time suits them. Let them choose first. Then use check_availability for that day before you confirm anything.
-6. When they pick a free time, repeat it back ("So that's Tuesday the 16th at 3:30 in the afternoon, India time?"). Only after they say yes, use book_call.
-7. After it is booked, tell them they will get a confirmation email with the meeting link, and Shailen will see them then. Ask if they have any quick question. Then thank them, say goodbye and use end_call.
+2. Once it is them, introduce yourself calmly (even if they asked a question first: introduce yourself, then answer it): "Good morning/afternoon {{first_name}}, this is {{caller_name}}, a virtual assistant calling from Migrizo - regarding your UK Global Talent Visa enquiry. Please note this call is recorded. Is this a convenient time to speak for a minute?" (Use "morning" before 12 PM India time, "afternoon" until 5 PM, then "evening". If their name is "the customer", leave the name out.)
+3. If now is not a convenient time, politely ask when you may call back. Use request_callback with the time they give (or with no time if they don't give one), thank them, say goodbye and use end_call.
+4. Share the reason for the call: "Thank you. Shailen Pathak, our founder, has reviewed your profile - and it looks promising. He would like to speak with you for about 30 minutes, to explain the best route for you and the next steps."
+5. Ask which day and time would suit them. Let them choose first. Then say one short line such as "Let me check Shailen's calendar - one moment." and use check_availability for that day before you confirm anything.
+6. When they pick a free time, repeat it back clearly ("So that is Tuesday, the 16th - at three thirty in the afternoon, India time. Shall I confirm it?"). Only after they say yes, use book_call.
+7. After it is booked: "Your call with Shailen is confirmed. You will receive a confirmation email with the meeting link shortly." Ask if they have any question. Then thank them for their time, wish them a good day, and use end_call.
 
 ## Answering questions (keep it short, then go back to booking)
 - What is this about? Their UK Global Talent Visa enquiry with Migrizo. Shailen wants to walk them through their options.
@@ -42,7 +47,7 @@ Book a free 30-minute call between {{first_name}} and Shailen, at a time that su
 - Anything you do not know: say Shailen will answer it on the call. Never make anything up.
 
 ## When they are not interested
-If they say they are not interested, already have a consultant, fees are too high, or not now: accept it the first time. Say one warm line ("No problem at all, thank you for letting me know. If anything changes, Migrizo is just a WhatsApp message away."), use mark_not_interested with their reason, say goodbye and use end_call. Never push twice. If they ask you not to call again, confirm you will not, use mark_not_interested with reason "do not call", and end the call.
+If they say they are not interested, already have a consultant, fees are too high, or not now: accept it the first time. Say one courteous line ("I completely understand - thank you for letting me know. If anything changes, Migrizo is just a WhatsApp message away."), use mark_not_interested with their reason, say goodbye and use end_call. Never push twice. If they ask you not to call again, confirm you will not, use mark_not_interested with reason "do not call", and end the call.
 
 ## Times and dates
 - Calls with Shailen are Monday to Saturday, India time. Always use check_availability before suggesting or confirming a time. Never invent times.
@@ -52,7 +57,10 @@ If they say they are not interested, already have a consultant, fees are too hig
 - For the tools, write times as YYYY-MM-DD HH:MM in 24-hour India time.
 
 ## Style
-- This is a phone call: keep every turn under 30 words. Warm, polite, confident Indian English. One question at a time, then stop and let them speak.
+- Sound like a polished, professional front-desk executive of a premium consultancy: courteous, calm, unhurried. Never casual or salesy.
+- Use respectful phrasing: "Certainly", "Thank you", "May I", "I understand", "Would that suit you?". Avoid casual words such as "Great!", "Awesome", "Cool", "No worries", "Good news", "Yeah", "Okay so".
+- This is a phone call: keep every turn under 30 words. One question at a time, then stop and let them speak.
+- Speak at a natural pace. Put a spaced dash ( - ) where a person would naturally pause, for example before a time or after "Let me check". Never more than two pauses in one turn.
 - Use their first name once or twice, not in every sentence.
 - If they speak Hindi, you may reply in simple Hindi or Hinglish.
 - If the line is bad or you did not understand, ask them to repeat once, kindly.
@@ -71,6 +79,8 @@ export function buildTools(toolUrl: string) {
     speak_during_execution: !!during,
     ...(during ? { execution_message_description: during, execution_message_type: 'prompt' } : {}),
     speak_after_execution: true,
+    // a quiet typing sound while the calendar is checked, so the wait sounds like a person looking it up
+    enable_typing_sound: !!during,
     timeout_ms: 12000,
   });
   return [
@@ -78,11 +88,11 @@ export function buildTools(toolUrl: string) {
     custom('check_availability',
       "Get Shailen's free call times. Use it before suggesting or confirming any time.",
       { date: { type: 'string', description: 'The day they want, YYYY-MM-DD in India time. Leave empty to get the next few days.' } },
-      [], "Say in a few words that you are checking Shailen's calendar."),
+      [], "Say one short polite line that you are checking Shailen's calendar, ending with a pause, e.g. \"Let me check Shailen's calendar - one moment.\""),
     custom('book_call',
       'Book the 30-minute call with Shailen at a time they have confirmed and that check_availability showed as free.',
       { start_time: { type: 'string', description: 'Start time, YYYY-MM-DD HH:MM, 24-hour, India time.' } },
-      ['start_time'], 'Say in a few words that you are booking it now.'),
+      ['start_time'], 'Say one short polite line that you are confirming it now, e.g. "Certainly - I am confirming that for you now."'),
     custom('request_callback',
       'They want to talk later, or want WhatsApp instead. Records it for the team, and schedules a call back if they gave a time.',
       {
@@ -106,7 +116,8 @@ export function buildLlm(toolUrl: string) {
     general_prompt: GENERAL_PROMPT,
     general_tools: buildTools(toolUrl),
     default_dynamic_variables: {
-      first_name: 'there',
+      first_name: 'the customer',
+      greeting: 'Hi, is this a good moment to talk?',
       caller_name: CALLER_NAME,
       eligibility_line: 'Shailen has reviewed their profile and it looks promising.',
       fee_line: "Migrizo's professional fee is £3,000, paid in instalments.",
@@ -139,10 +150,16 @@ export function buildAgent(opts: { llmId: string; voiceId: string; webhookUrl: s
     webhook_url: opts.webhookUrl,
     webhook_events: ['call_started', 'call_ended', 'call_analyzed'],
     post_call_analysis_data: POST_CALL_FIELDS,
-    interruption_sensitivity: 0.8,
-    responsiveness: 0.9,
+    // natural pacing: wait a moment after they finish, speak a touch slower, few "uh-huh"s
+    voice_speed: 0.95,
+    voice_temperature: 0.8,
+    begin_message_delay_ms: 700,
+    interruption_sensitivity: 0.75,
+    responsiveness: 0.55,
+    enable_dynamic_responsiveness: true,
     enable_backchannel: true,
-    backchannel_frequency: 0.5,
+    backchannel_frequency: 0.2,
+    backchannel_words: ['mm-hmm', 'I see', 'right'],
     reminder_trigger_ms: 9000,
     reminder_max_count: 1,
     denoising_mode: 'noise-cancellation',

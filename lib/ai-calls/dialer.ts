@@ -62,8 +62,10 @@ export async function runWorkspace(db: SupabaseClient, s: CallSettings, opts: { 
         ? (await db.from('leads').select('full_name, eligibility').eq('id', row.lead_id).maybeSingle()).data
         : null;
       const fullName = String(lead?.full_name || row.name || '');
+      const first = firstName(fullName);
       const vars: Record<string, string> = {
-        first_name: firstName(fullName),
+        first_name: first === 'there' ? 'the customer' : first,
+        greeting: first === 'there' ? 'Hi, is this a good moment to talk?' : `Hi, am I speaking with ${first}?`,
         caller_name: CALLER_NAME,
         eligibility_line: lead?.eligibility === 'highly_eligible'
           ? 'Shailen has reviewed their profile and it looks strong: highly eligible.'
