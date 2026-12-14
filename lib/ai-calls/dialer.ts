@@ -3,7 +3,7 @@
 // See app/api/ai-calls/dial/route.ts for the rules.
 // =============================================================================
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { retell, retellKey, type RetellCall } from '@/lib/ai-calls/retell';
+import { bolna, bolnaKey } from '@/lib/ai-calls/bolna';
 import { inCallingWindow, todayKey, firstName, type CallSettings } from '@/lib/ai-calls/server';
 import { CALLER_NAME } from '@/lib/ai-calls/script';
 import { zonedToUtc } from '@/lib/scheduler/slots';
@@ -14,16 +14,16 @@ interface QueuedRow {
 }
 
 
-/** Calls Retell never reported back on: free their place after 30 minutes. */
+/** Calls Bolna never reported back on: free their place after 30 minutes. */
 export async function releaseStuck(db: SupabaseClient) {
   const cutoff = new Date(Date.now() - 30 * 60000).toISOString();
-  await db.from('ai_calls').update({ status: 'failed', error: 'no result from Retell after 30 minutes', updated_at: new Date().toISOString() })
+  await db.from('ai_calls').update({ status: 'failed', error: 'no result from Bolna after 30 minutes', updated_at: new Date().toISOString() })
     .in('status', ['dialing', 'ongoing']).lt('dialed_at', cutoff);
 }
 
 export async function runWorkspace(db: SupabaseClient, s: CallSettings, opts: { onlyId?: string } = {}) {
   const ws = s.workspace_id;
-  if (!retellKey()) return { ws, skipped: 'RETELL_API_KEY not set' };
+  if (!bolnaKey()) return { ws, skipped: 'BOLNA_API_KEY not set' };
   if (!s.agent_id || !s.from_number) return { ws, skipped: 'agent or caller number not set' };
   if (!opts.onlyId && !inCallingWindow(s)) return { ws, skipped: 'outside calling hours' };
 
@@ -73,23 +73,23 @@ export async function runWorkspace(db: SupabaseClient, s: CallSettings, opts: { 
         fee_line: offerPhones.has(row.phone_e164)
           ? "Migrizo's professional fee is £2,000 for them, because they received the New Year offer of £1,000 off the usual £3,000. It is paid in instalments; Shailen confirms the exact split on the call. If they ask when the offer ends, say it is for a limited period; never give a date."
           : "Migrizo's professional fee is a fixed £3,000, paid in four instalments as the work progresses: £500 at the start, £1,000, £1,000, and £500 at endorsement submission.",
+        // the live tools send this back, so the CRM knows which call (and whether it is a test)
+        ai_call_id: row.id,
       };
-      const call = await retell<RetellCall>('/v2/create-phone-call', {
+      const call = await bolna<{ execution_id?: string; status?: string }>('/call', {
         method: 'POST',
-        body: {
-          from_number: s.from_number, to_number: row.phone_e164, override_agent_id: s.agent_id,
-          metadata: { ai_call_id: row.id, lead_id: row.lead_id, workspace_id: ws },
-          retell_llm_dynamic_variables: vars,
-        },
+        body: { agent_id: s.agent_id, recipient_phone_number: row.phone_e164, from_phone_number: s.from_number, user_data: vars },
       });
-      await db.from('ai_calls').update({ retell_call_id: call.call_id, updated_at: new Date().toISOString() }).eq('id', row.id);
+      if (!call.execution_id) throw new Error(`Bolna did not start the call (${call.status || 'no id'})`);
+      // retell_call_id holds the voice platform's call id (now Bolna's execution id)
+      await db.from('ai_calls').update({ retell_call_id: call.execution_id, updated_at: new Date().toISOString() }).eq('id', row.id);
       placed.push(row.id);
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       await db.from('ai_calls').update({ status: 'failed', error: msg.slice(0, 300), updated_at: new Date().toISOString() }).eq('id', row.id);
       dropped[row.id] = msg;
       // an account-level problem (key, number, credit) would fail every call: stop this run
-      if (/40[13]|402|credit|payment|from_number|phone number/i.test(msg)) break;
+      if (/40[13]|402|credit|balance|payment|from_phone_number|phone number/i.test(msg)) break;
     }
   }
   return { ws, placed: placed.length, dropped, today, live };

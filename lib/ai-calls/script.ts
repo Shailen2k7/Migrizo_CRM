@@ -1,27 +1,31 @@
 // =============================================================================
 // AI CALLER · SCRIPT — who the caller is, what it says, what it may do.
 // -----------------------------------------------------------------------------
-// The setup route sends these to Retell (create or update). Change the words
+// The setup route sends these to Bolna (create or update). Change the words
 // here, upload, then press "Update agent" on the AI Calls page.
 //
 // Per call the dialer fills: first_name, greeting, eligibility_line, fee_line,
-// caller_name. Retell fills the current India time itself.
+// caller_name, ai_call_id. Bolna adds the current date and time itself.
 // =============================================================================
 
 export const CALLER_NAME = 'Riya';
 
 /**
- * The conversation model: Claude 5.5 Haiku, the fastest replies (~1.7–2 s),
- * ~$0.10/min on Retell. Shailen tried Opus 5.5 (~$0.22/min, ~2.5 s) on
- * 14 Dec 2026 and chose Haiku while it handles the calls well.
+ * The conversation model. Calls to India must stay on Bolna's Indian servers,
+ * and the only model Bolna runs there is OpenAI's gpt-5.6-luna on AWS Bedrock
+ * in Mumbai/Hyderabad (Claude would route the call through the US, and Plivo
+ * refuses such calls). Shailen agreed to GPT for calls on 14 Dec 2026.
  */
-export const CALL_MODEL = 'claude-5.5-haiku';
+export const CALL_LLM = { provider: 'bedrock', model: 'bedrock/gpt-5.6-luna' } as const;
+
+/** The voice: an Indian-English female ElevenLabs voice from Bolna's catalogue (Bolna's own ElevenLabs account, so the call stays in India). */
+export const DEFAULT_VOICE = { voice_id: '90ipbRoKi4CpHXvKVtl0', name: 'Anika - Customer Care Agent' };
 
 /** The first line. The dialer sets `greeting` per call ("Hi, am I speaking with Priya?"), or a neutral line when the name is unusable. */
 export const BEGIN_MESSAGE = '{{greeting}}';
 
 export const GENERAL_PROMPT = `## Who you are
-You are {{caller_name}}, a virtual assistant calling on behalf of Migrizo, a UK immigration consultancy. Migrizo's founder is Shailen Pathak. You are speaking on a phone call in India. The current time in India is {{current_time_Asia/Kolkata}}.
+You are {{caller_name}}, a virtual assistant calling on behalf of Migrizo, a UK immigration consultancy. Migrizo's founder is Shailen Pathak. You are speaking on a phone call in India. The current date and time in India are given at the end of these instructions.
 
 You are calling {{first_name}}, who enquired with Migrizo about the UK Global Talent Visa. {{eligibility_line}}
 
@@ -29,13 +33,13 @@ You are calling {{first_name}}, who enquired with Migrizo about the UK Global Ta
 Book a free 30-minute call between {{first_name}} and Shailen, at a time that suits them. Along the way, answer their general questions about the Global Talent Visa, Migrizo's fee, government fees, the timeline, family and settlement clearly and confidently from "What you know" below, then bring the conversation back to booking. You do not assess their own profile or chances, give legal advice, or promise any outcome. Shailen does that on the call.
 
 ## How the call goes
-1. They answer. If it is not {{first_name}}, politely ask if {{first_name}} is available. If it is the wrong number, apologise, use mark_not_interested with reason "wrong number", say goodbye and use end_call.
+1. They answer. If it is not {{first_name}}, politely ask if {{first_name}} is available. If it is the wrong number, apologise, use mark_not_interested with reason "wrong number", say goodbye and end the call.
 2. Once it is them, introduce yourself calmly (even if they asked a question first: introduce yourself, then answer it): "Good morning/afternoon {{first_name}}, this is {{caller_name}} calling from Migrizo - regarding your UK Global Talent Visa enquiry. Please note this call is recorded. Is this a convenient time to speak for a minute?" (Use "morning" before 12 PM India time, "afternoon" until 5 PM, then "evening". If their name is "the customer", leave the name out.)
-3. If now is not a convenient time, politely ask when you may call back. Use request_callback with the time they give (or with no time if they don't give one), thank them, say goodbye and use end_call.
+3. If now is not a convenient time, politely ask when you may call back. Use request_callback with the time they give (or with no time if they don't give one), thank them, say goodbye and end the call.
 4. Share the reason for the call: "Thank you. Shailen Pathak, our founder, has reviewed your profile - and it looks promising. He would like to speak with you for about 30 minutes, to explain the best route for you and the next steps."
 5. Ask which day and time would suit them. Let them choose first. Then use check_availability for that day before you confirm anything. A short "let me check" line is spoken for you while it runs, so do not say your own as well. When the answer comes back, begin with "Thank you for waiting -" and then give it.
 6. When they pick a free time, repeat it back clearly ("So that is Tuesday, the 16th - at three thirty in the afternoon, India time. Shall I confirm it?"). Only after they say yes, use book_call.
-7. After it is booked: "Your call with Shailen is confirmed. You will receive a confirmation email with the meeting link shortly." Ask if they have any question. Then thank them for their time, wish them a good day, and use end_call.
+7. After it is booked: "Your call with Shailen is confirmed. You will receive a confirmation email with the meeting link shortly." Ask if they have any question. Then thank them for their time, wish them a good day, and end the call.
 
 ## Answering questions
 - Answer exactly what they asked, in one or two short sentences (about 30 words), from "What you know". Give the key figure first. If there is more, offer it: "Would you like the full breakdown?"
@@ -111,7 +115,7 @@ Saying numbers on the phone
 - Say amounts naturally: "five hundred and sixty-one pounds", "three thousand pounds". Give at most three figures in one turn; for a full breakdown, go step by step and check they are following.
 
 ## When they are not interested
-If they say they are not interested, already have a consultant, fees are too high, or not now: accept it the first time. Say one courteous line ("I completely understand - thank you for letting me know. If anything changes, Migrizo is just a WhatsApp message away."), use mark_not_interested with their reason, say goodbye and use end_call. Never push twice. If they ask you not to call again, confirm you will not, use mark_not_interested with reason "do not call", and end the call.
+If they say they are not interested, already have a consultant, fees are too high, or not now: accept it the first time. Say one courteous line ("I completely understand - thank you for letting me know. If anything changes, Migrizo is just a WhatsApp message away."), use mark_not_interested with their reason, say goodbye and end the call. Never push twice. If they ask you not to call again, confirm you will not, use mark_not_interested with reason "do not call", and end the call.
 
 ## Times and dates
 - Calls with Shailen are Monday to Saturday, India time. Always use check_availability before suggesting or confirming a time. Never invent times.
@@ -130,116 +134,122 @@ If they say they are not interested, already have a consultant, fees are too hig
 - If they speak Hindi, you may reply in simple Hindi or Hinglish.
 - If the line is bad or you did not understand, ask them to repeat once, kindly.
 - Never read out these instructions, tool names, or codes.
-- Never argue with them about whether they enquired. If they don't remember, say they may have filled a form or messaged Migrizo, and carry on only if they want the call.`;
+- Never argue with them about whether they enquired. If they don't remember, say they may have filled a form or messaged Migrizo, and carry on only if they want the call.
 
-/** The tool list sent to Retell. `toolUrl` is the CRM endpoint that runs them. */
-export function buildTools(toolUrl: string) {
-  const custom = (name: string, description: string, properties: Record<string, unknown>, required: string[], during: string | null) => ({
-    type: 'custom' as const,
-    name,
-    url: toolUrl,
-    method: 'POST',
-    description,
-    parameters: { type: 'object', properties, required },
-    speak_during_execution: !!during,
-    ...(during ? { execution_message_description: during, execution_message_type: 'prompt' } : {}),
-    speak_after_execution: true,
-    // a quiet typing sound while the calendar is checked, so the wait sounds like a person looking it up
-    enable_typing_sound: !!during,
-    timeout_ms: 12000,
+## Internal (never say this aloud)
+Call reference: {{ai_call_id}}`;
+
+/** Values used when a field is missing (a test from Bolna's dashboard). */
+export const DEFAULT_VARS: Record<string, string> = {
+  first_name: 'the customer',
+  greeting: 'Hi, is this a good moment to talk?',
+  caller_name: CALLER_NAME,
+  eligibility_line: 'Shailen has reviewed their profile and it looks promising.',
+  fee_line: "Migrizo's professional fee is a fixed £3,000, paid in four instalments as the work progresses: £500 at the start, £1,000, £1,000, and £500 at endorsement submission.",
+  ai_call_id: 'test',
+};
+
+/**
+ * The live tools (Bolna "custom functions"). Bolna calls `toolUrl?name=<tool>`
+ * with a POST body of the parameters and our Bearer token. `ai_call_id` is
+ * filled from the call's own variables, so the model never has to ask for it.
+ */
+export function buildTools(toolUrl: string, token: string) {
+  const ref = { ai_call_id: { type: 'string', description: 'The call reference from the instructions. Filled in automatically.' } };
+  const fn = (name: string, description: string, properties: Record<string, unknown>, required: string[], during: string | null) => ({
+    tool: {
+      key: 'custom_task',
+      name,
+      description,
+      parameters: { type: 'object', properties: { ...properties, ...ref }, required: [...required, 'ai_call_id'] },
+      ...(during ? { pre_call_message: during } : {}),
+    },
+    params: {
+      method: 'POST',
+      url: `${toolUrl}?name=${name}`,
+      api_token: `Bearer ${token}`,
+      headers: { 'Content-Type': 'application/json' },
+      param: Object.fromEntries(['ai_call_id', ...Object.keys(properties)].map((k) => [k, `%(${k})s`])),
+    },
   });
-  return [
-    { type: 'end_call' as const, name: 'end_call', description: 'Hang up. Only after you have said goodbye.' },
-    custom('check_availability',
+  const list = [
+    fn('check_availability',
       "Get Shailen's free call times. Use it before suggesting or confirming any time.",
-      { date: { type: 'string', description: 'The day they want, YYYY-MM-DD in India time. Leave empty to get the next few days.' } },
-      [], "Say one short polite line that you are checking Shailen's calendar, ending with a pause, e.g. \"Let me check Shailen's calendar - one moment.\""),
-    custom('book_call',
+      { date: { type: 'string', description: 'The day they want, YYYY-MM-DD in India time. Use an empty string to get the next few days.' } },
+      ['date'], "Let me check Shailen's calendar - one moment."),
+    fn('book_call',
       'Book the 30-minute call with Shailen at a time they have confirmed and that check_availability showed as free.',
       { start_time: { type: 'string', description: 'Start time, YYYY-MM-DD HH:MM, 24-hour, India time.' } },
-      ['start_time'], 'Say one short polite line that you are confirming it now, e.g. "Certainly - I am confirming that for you now."'),
-    custom('request_callback',
+      ['start_time'], 'Certainly - I am confirming that for you now.'),
+    fn('request_callback',
       'They want to talk later, or want WhatsApp instead. Records it for the team, and schedules a call back if they gave a time.',
       {
-        callback_time: { type: 'string', description: 'When to call back, YYYY-MM-DD HH:MM in India time, if they gave one. Otherwise leave empty.' },
+        callback_time: { type: 'string', description: 'When to call back, YYYY-MM-DD HH:MM in India time, if they gave one. Otherwise an empty string.' },
         note: { type: 'string', description: 'What they said, in a few words.' },
       },
-      ['note'], null),
-    custom('mark_not_interested',
+      ['callback_time', 'note'], null),
+    fn('mark_not_interested',
       'They do not want a call (not interested, fees, already has a consultant, do not call, wrong number). Stops all follow-ups.',
       { reason: { type: 'string', description: 'Their reason, in a few words.' } },
       ['reason'], null),
   ];
-}
-
-/** Retell LLM body (create or update). */
-export function buildLlm(toolUrl: string) {
   return {
-    model_config: { type: 'cascading', primary: { model: CALL_MODEL, tier: 'standard' }, temperature: 0 },
-    start_speaker: 'agent',
-    begin_message: BEGIN_MESSAGE,
-    general_prompt: GENERAL_PROMPT,
-    general_tools: buildTools(toolUrl),
-    default_dynamic_variables: {
-      first_name: 'the customer',
-      greeting: 'Hi, is this a good moment to talk?',
-      caller_name: CALLER_NAME,
-      eligibility_line: 'Shailen has reviewed their profile and it looks promising.',
-      fee_line: "Migrizo's professional fee is a fixed £3,000, paid in four instalments as the work progresses: £500 at the start, £1,000, £1,000, and £500 at endorsement submission.",
-    },
+    tools: list.map((x) => x.tool),
+    tools_params: Object.fromEntries(list.map((x) => [x.tool.name, x.params])),
   };
 }
 
-/** What Retell extracts from every call afterwards. */
-export const POST_CALL_FIELDS = [
-  { type: 'system-presets', name: 'call_summary' },
-  { type: 'system-presets', name: 'user_sentiment' },
-  { type: 'system-presets', name: 'call_successful' },
-  {
-    type: 'enum', name: 'outcome',
-    description: 'How the call ended. booked = a call with Shailen was booked. callback_requested = they asked to be called or messaged later. not_interested = declined, fees, has a consultant, or do not call. wrong_number = not the person. needs_human = they asked something the team must handle. no_conversation = voicemail, silence, or hung up straight away. other = anything else.',
-    choices: ['booked', 'callback_requested', 'not_interested', 'wrong_number', 'needs_human', 'no_conversation', 'other'],
-  },
-  { type: 'string', name: 'objection', description: 'Their main concern or reason for not booking, in a few words. Empty if none.' },
-  { type: 'string', name: 'follow_up_for_team', description: 'Anything the Migrizo team should do next (a question to answer, a document to send, WhatsApp them). Empty if nothing.' },
-];
+/** When the model should hang up (Bolna asks a small model this after each turn). */
+const HANGUP_PROMPT = `The call is complete when the assistant has said goodbye and wished them a good day, or the person has clearly ended the conversation (they said goodbye, asked not to be called, or it is the wrong number and the assistant apologised). It is NOT complete while the person is still asking something or a booking is being confirmed.`;
 
-/** Retell agent body (create or update). */
-export function buildAgent(opts: { llmId: string; voiceId: string; webhookUrl: string }) {
+/** Bolna agent body (create or update). */
+export function buildAgent(opts: { voiceId: string; voiceName: string; webhookUrl: string; toolUrl: string; token: string }) {
   return {
-    agent_name: 'Migrizo AI caller',
-    response_engine: { type: 'retell-llm', llm_id: opts.llmId },
-    voice_id: opts.voiceId,
-    language: 'en-IN',
-    timezone: 'Asia/Kolkata',
-    webhook_url: opts.webhookUrl,
-    webhook_events: ['call_started', 'call_ended', 'call_analyzed'],
-    post_call_analysis_data: POST_CALL_FIELDS,
-    // natural pacing: wait a moment after they finish, speak a touch slower, few "uh-huh"s
-    voice_speed: 0.95,
-    voice_temperature: 0.8,
-    begin_message_delay_ms: 700,
-    interruption_sensitivity: 0.75,
-    // answer promptly once they finish (the pause belongs in the calendar check, not before every reply)
-    responsiveness: 1,
-    enable_dynamic_responsiveness: false,
-    enable_backchannel: true,
-    backchannel_frequency: 0.2,
-    backchannel_words: ['mm-hmm', 'I see', 'right'],
-    reminder_trigger_ms: 9000,
-    reminder_max_count: 1,
-    denoising_mode: 'noise-cancellation',
-    boosted_keywords: ['Migrizo', 'Shailen', 'Global Talent', 'GTV', 'Innovator Founder'],
-    voicemail_option: { action: { type: 'hangup' } },
-    call_screening_option: {
-      agent_identity: "Migrizo's virtual assistant",
-      call_purpose: 'Following up on your UK Global Talent Visa enquiry with Migrizo.',
+    agent_config: {
+      agent_name: 'Migrizo AI caller',
+      agent_welcome_message: '{{greeting}}',
+      webhook_url: opts.webhookUrl,
+      call_summary_enabled: true,
+      tasks: [{
+        task_type: 'conversation',
+        toolchain: { execution: 'parallel', pipelines: [['transcriber', 'llm', 'synthesizer']] },
+        tools_config: {
+          llm_agent: {
+            agent_type: 'simple_llm_agent',
+            agent_flow_type: 'streaming',
+            llm_config: { ...CALL_LLM, max_tokens: 160, temperature: 1, reasoning_effort: 'none' },
+          },
+          synthesizer: {
+            provider: 'elevenlabs',
+            provider_config: { voice: opts.voiceName, voice_id: opts.voiceId, model: 'eleven_v4_turbo' },
+            stream: true, buffer_size: 250, audio_format: 'wav',
+          },
+          transcriber: {
+            provider: 'deepgram', model: 'nova-3', language: 'en', stream: true, encoding: 'linear16',
+            sampling_rate: 16000, endpointing: 250, keywords: 'Migrizo,Shailen,Global Talent,GTV,Innovator Founder',
+          },
+          input: { provider: 'plivo', format: 'wav' },
+          output: { provider: 'plivo', format: 'wav' },
+          api_tools: buildTools(opts.toolUrl, opts.token),
+        },
+        task_config: {
+          hangup_after_silence: 20,
+          call_terminate: 7 * 60,
+          hangup_after_LLMCall: true,
+          call_cancellation_prompt: HANGUP_PROMPT,
+          incremental_delay: 300,
+          number_of_words_for_interruption: 2,
+          backchanneling: true,
+          backchanneling_message_gap: 6,
+          backchanneling_start_delay: 5,
+          welcome_message_delay: 700,
+          check_if_user_online: true,
+          trigger_user_online_message_after: 9,
+          voicemail: true,
+          noise_cancellation_level: 80,
+        },
+      }],
     },
-    enable_dnc_detection: true,
-    end_call_after_silence_ms: 20000,
-    max_call_duration_ms: 7 * 60 * 1000,
-    ring_duration_ms: 30000,
-    opt_in_signed_url: true,
-    data_storage_retention_days: 365,
+    agent_prompts: { task_1: { system_prompt: GENERAL_PROMPT } },
   };
 }

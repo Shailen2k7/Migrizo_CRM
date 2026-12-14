@@ -2,7 +2,7 @@
 
 // =============================================================================
 // AI CALLS — the AI caller (pilot). Admins only.
-//   1. Setup      Retell key status, voice, "Set up / update agent", caller number,
+//   1. Setup      Bolna key status, voice, "Set up / update agent", caller number,
 //                 test call, the on/off switch and limits
 //   2. Who to call  filter leads (Highly eligible, Eligible, Hot, Spotlight),
 //                 not booked, Indian number, email on file → add to the list
@@ -107,7 +107,7 @@ export default function AiCallsPage() {
     setBusy('sync');
     const j = await api({ action: 'sync', voice_id: voiceId || s?.voice_id || undefined });
     setBusy(null);
-    if (j.ok && j.settings) { setS(j.settings); toast.success('Agent is set up in Retell'); } else toast.error(j.reason || 'Could not set up the agent');
+    if (j.ok && j.settings) { setS(j.settings); toast.success('Agent is set up in Bolna'); } else toast.error(j.reason || 'Could not set up the agent');
   };
 
   const test = async () => {
@@ -198,8 +198,8 @@ export default function AiCallsPage() {
         {/* setup */}
         <div className="panel panel-pad space-y-3">
           <h2 className="text-[13px] font-bold text-muted uppercase tracking-wide">Setup</h2>
-          {step(hasKey, 'Retell key in Netlify', hasKey ? undefined : 'Add RETELL_API_KEY to the CRM site in Netlify, then redeploy.')}
-          {step(!!s.agent_id, 'AI agent in Retell', s.agent_synced_at ? `Last updated ${fmt(s.agent_synced_at)}` : 'Pick a voice, then press Set up agent.')}
+          {step(hasKey, 'Bolna key in Netlify', hasKey ? undefined : 'Add BOLNA_API_KEY to the CRM site in Netlify, then redeploy.')}
+          {step(!!s.agent_id && /^[0-9a-f-]{36}$/i.test(s.agent_id), 'AI agent in Bolna', s.agent_synced_at ? `Last updated ${fmt(s.agent_synced_at)}` : 'Pick a voice, then press Set up agent.')}
           <div className="flex items-center gap-2 flex-wrap">
             <select className="input max-w-[300px]" value={s.voice_id || ''} onChange={(e) => setS({ ...s, voice_id: e.target.value })} disabled={!hasKey}>
               <option value="">{voices.length ? 'Choose a voice…' : 'Voices load once the key is set'}</option>
@@ -211,7 +211,7 @@ export default function AiCallsPage() {
               {busy === 'sync' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />} {s.agent_id ? 'Update agent' : 'Set up agent'}
             </button>
           </div>
-          {step(!!s.from_number, 'Caller number (Indian, connected in Retell)', 'The number you imported in Retell → Phone Numbers, e.g. +91 80 1234 5678')}
+          {step(!!s.from_number, 'Caller number (Indian, your Plivo number connected in Bolna)', 'Your Plivo number, connected in Bolna → Settings → Integrations, e.g. +91 80 1234 5678')}
           <div className="flex items-center gap-2">
             <input className="input max-w-[220px]" placeholder="+91…" value={fromNumber} onChange={(e) => setFromNumber(e.target.value)} />
             <button className="btn btn-outline btn-sm" disabled={busy === 'settings'} onClick={() => save({ from_number: fromNumber })}>Save number</button>

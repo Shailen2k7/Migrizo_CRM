@@ -1,20 +1,21 @@
 // =============================================================================
-// AI CALLER · LIVE TOOLS — POST /api/ai-calls/tool   (called by Retell mid-call)
+// AI CALLER · LIVE TOOLS — POST /api/ai-calls/tool?name=<tool>   (called by Bolna mid-call)
 // -----------------------------------------------------------------------------
 // While on the phone the AI can: check Shailen's free times, book a call, ask
 // for a call back, or record that the person is not interested.
 //
-// Every request must carry Retell's signature (X-Retell-Signature) made with
-// our RETELL_API_KEY; anything else is refused. Replies are short plain text
-// the AI reads and turns into speech.
+// Every request must carry our Bearer token (derived from BOLNA_API_KEY, set on
+// the tools by "Update agent"); anything else is refused. The body is the
+// tool's parameters, including ai_call_id (filled from the call's variables).
+// Replies are short plain text the AI reads and turns into speech.
 //
-// TEST MODE: a call that isn't one of our queued calls (a test from Retell's
+// TEST MODE: a call that isn't one of our queued calls (a test from Bolna's
 // dashboard, or a "Test call" from the AI Calls page) can check the calendar
 // but never books, never writes notes, never stops anyone's chase. Its replies
 // read exactly like the real ones, so a test sounds like a real call.
 // =============================================================================
 import { NextResponse } from 'next/server';
-import { verifyRetell, type RetellCall } from '@/lib/ai-calls/retell';
+import { verifyToolAuth } from '@/lib/ai-calls/bolna';
 import { adminDb, addNote, loadSettings, stopWhatsAppChase, firstName, DEFAULT_SETTINGS } from '@/lib/ai-calls/server';
 import {
   loadMember, freeStarts, describeFree, parseLocal, dayRange, bookSigned, sayWhen, rangesForDay,
@@ -32,37 +33,39 @@ interface CallRow {
 }
 
 // A person takes a moment to look at a calendar. The calendar answers in a
-// fraction of a second, so these replies are held back a little (the caller
-// hears a quiet typing sound meanwhile) instead of arriving instantly.
-const THINK_MS: Record<string, number> = { check_availability: 2200, book_call: 1800 };
+// fraction of a second, so these replies are held back a little (after the
+// "let me check" line) instead of arriving instantly.
+const THINK_MS: Record<string, number> = { check_availability: 1800, book_call: 1500 };
 
 export async function POST(req: Request) {
   const t0 = Date.now();
   const raw = await req.text();
-  let toolName = '';
-  try { toolName = String(JSON.parse(raw)?.name || ''); } catch { /* handled below */ }
-  const res = await handle(req, raw);
+  const toolName = new URL(req.url).searchParams.get('name') || '';
+  const res = await handle(req, raw, toolName);
   const left = (THINK_MS[toolName] || 0) - (Date.now() - t0);
   if (res.status === 200 && left > 0) await new Promise((r) => setTimeout(r, left));
   return res;
 }
 
-async function handle(req: Request, raw: string): Promise<Response> {
-  if (!verifyRetell(raw, req.headers.get('x-retell-signature'))) {
+async function handle(req: Request, raw: string, name: string): Promise<Response> {
+  if (!verifyToolAuth(req.headers.get('authorization'))) {
     return NextResponse.json({ ok: false }, { status: 401 });
   }
-  let body: { name?: string; call?: RetellCall; args?: Record<string, unknown> };
-  try { body = JSON.parse(raw); } catch { return say('Sorry, something went wrong on our side.'); }
-  const name = String(body.name || '');
-  const args = (body.args || {}) as Record<string, string | undefined>;
-  const call = body.call;
+  let body: Record<string, unknown> = {};
+  try { body = raw ? JSON.parse(raw) : {}; } catch { return say('Sorry, something went wrong on our side.'); }
+  // parameters arrive as strings; an unset one may come through as "None", "null" or an unfilled {{…}}
+  const args: Record<string, string | undefined> = {};
+  for (const [k, v] of Object.entries(body)) {
+    const t = v == null ? '' : String(v).trim();
+    args[k] = /^(none|null|undefined)$/i.test(t) || /^\{\{.*\}\}$/.test(t) ? '' : t;
+  }
 
   const db = adminDb();
   if (!db) return say('The calendar is not reachable right now. Tell them the team will WhatsApp them to fix a time.');
 
   // Which of our calls is this? None → test mode.
   let row: CallRow | null = null;
-  const aiCallId = typeof call?.metadata?.ai_call_id === 'string' ? (call.metadata.ai_call_id as string) : null;
+  const aiCallId = /^[0-9a-f-]{36}$/i.test(args.ai_call_id || '') ? args.ai_call_id! : null;
   if (aiCallId) {
     const { data } = await db.from('ai_calls').select('id, workspace_id, lead_id, name, phone_e164, is_test, status, created_by, meeting_id')
       .eq('id', aiCallId).maybeSingle();
@@ -70,7 +73,7 @@ async function handle(req: Request, raw: string): Promise<Response> {
   }
   const test = !row || row.is_test;
 
-  // Workspace: the call's own; for a test from Retell's dashboard, the one with
+  // Workspace: the call's own; for a test from Bolna's dashboard, the one with
   // settings, or failing that the default booking calendar's.
   let ws = row?.workspace_id || null;
   if (!ws) {
