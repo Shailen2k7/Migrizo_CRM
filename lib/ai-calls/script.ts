@@ -235,7 +235,7 @@ export function buildAgent(opts: { voiceId: string; voiceName: string; webhookUr
             stream: true, buffer_size: 250, audio_format: 'wav',
           },
           transcriber: {
-            provider: 'deepgram', model: 'nova-3', language: 'en-IN', stream: true, encoding: 'linear16',
+            provider: 'deepgram', model: 'nova-2', language: 'en-IN', stream: true, encoding: 'linear16',
             sampling_rate: 16000, endpointing: 300, keywords: 'Migrizo,Shailen,Riya,Global Talent,GTV,Innovator Founder,endorsement,ILR',
           },
           input: { provider: 'plivo', format: 'wav' },
