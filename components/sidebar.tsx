@@ -2,7 +2,7 @@
 
 import { usePathname, useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { LayoutDashboard, Users, IndianRupee, Settings, LogOut, ChevronsUpDown, Briefcase, Activity, SquareKanban, CalendarDays, BookOpen, Megaphone, ListChecks, PanelLeftClose, PanelLeftOpen, FileUp, MoreHorizontal, SlidersHorizontal, ChevronDown, Table2 } from 'lucide-react';
+import { LayoutDashboard, Users, IndianRupee, Settings, LogOut, ChevronsUpDown, PhoneCall, Briefcase, Activity, SquareKanban, CalendarDays, BookOpen, Megaphone, ListChecks, PanelLeftClose, PanelLeftOpen, FileUp, MoreHorizontal, SlidersHorizontal, ChevronDown, Table2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { initials } from '@/lib/utils';
@@ -40,6 +40,7 @@ const NAV: NavItem[] = [
   //   { href: '/my-queue', label: 'My Queue', icon: Target },
   //   { href: '/lead-engine', label: 'Lead Engine', icon: Zap, adminOnly: true },
   { href: '/campaigns', label: 'Campaigns', icon: Megaphone, adminOnly: true, newUntil: '2026-08-08' },
+  { href: '/ai-calls', label: 'AI Calls', icon: PhoneCall, adminOnly: true, newUntil: '2026-12-31' },
   { href: '/settings', label: 'Settings', icon: Settings },
 ];
 
