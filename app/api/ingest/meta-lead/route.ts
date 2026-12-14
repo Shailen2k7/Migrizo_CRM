@@ -328,7 +328,11 @@ export async function POST(req: Request) {
   // Each send is logged to activity → appears in the lead's Emails tab.
   // ---------------------------------------------------------------------------
   let welcomed = false;
-  if (email && process.env.AUTO_WELCOME_EMAIL !== 'false') {
+  // Australia campaign leads (AUS_…) are not sent this GTV email (Shailen, 14 Dec 2026).
+  // Same test as public.is_australia_campaign() in migration 135. GTV / IFV leads are unchanged.
+  const isAustraliaLead = [submissionBase.campaign_name, submissionBase.ad_name, submissionBase.form_name]
+    .some((v) => /(^|[^a-z])aus([^a-z]|$)|australia/i.test(v || ''));
+  if (email && !isAustraliaLead && process.env.AUTO_WELCOME_EMAIL !== 'false') {
     try {
       const apiKey = process.env.RESEND_API_KEY;
       const from = process.env.NOTIFY_FROM;
