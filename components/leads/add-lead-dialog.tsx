@@ -26,6 +26,9 @@ export function AddLeadDialog({ open, onClose }: Props) {
   const [stage, setStage] = useState<string>('cold');
   const [nextFollowUp, setNextFollowUp] = useState('');
   const [note, setNote] = useState('');
+  // LinkedIn leads (Shailen, 15 Dec 2026): no CV request on WhatsApp; they get the
+  // GTV-eligible messages and the call-booking follow-ups straight away.
+  const [linkedIn, setLinkedIn] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const defaultPipeline = useMemo(() => pl.pipelines.find((p) => p.is_default) || pl.pipelines[0] || null, [pl.pipelines]);
@@ -37,7 +40,7 @@ export function AddLeadDialog({ open, onClose }: Props) {
     : stage;
 
   const reset = () => {
-    setFullName(''); setPhone(''); setEmail(''); setVisaType(''); setIndustry(null); setStage('cold'); setPipelineId(''); setNextFollowUp(''); setNote('');
+    setFullName(''); setPhone(''); setEmail(''); setVisaType(''); setIndustry(null); setStage('cold'); setPipelineId(''); setNextFollowUp(''); setNote(''); setLinkedIn(false);
   };
 
   const submit = async () => {
@@ -52,6 +55,7 @@ export function AddLeadDialog({ open, onClose }: Props) {
       stage: effectiveStage as LeadStage,
       next_follow_up: nextFollowUp ? new Date(nextFollowUp).toISOString() : null,
       last_note: note.trim() || null,
+      ...(linkedIn ? { tags: ['LinkedIn lead'], source: 'LinkedIn' } : {}),
     });
     // Attach the lead to the chosen pipeline (createLead's payload is fixed, so
     // pipeline_id is stamped immediately after creation).
@@ -133,6 +137,13 @@ export function AddLeadDialog({ open, onClose }: Props) {
             </div>
           </div>
         </div>
+        <label className="flex items-start gap-2.5 cursor-pointer select-none">
+          <input type="checkbox" className="mt-0.5" checked={linkedIn} onChange={(e) => setLinkedIn(e.target.checked)} />
+          <span>
+            <span className="text-sm font-medium">LinkedIn lead</span>
+            <span className="block text-xs text-faint">Profile already checked: WhatsApp sends the GTV-eligible messages and the booking link, not the CV request.</span>
+          </span>
+        </label>
         <div>
           <label className="input-label">Industry <span className="text-faint">· optional, click to tag</span></label>
           <IndustrySelector value={industry} onChange={setIndustry} />
