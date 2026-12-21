@@ -1,10 +1,10 @@
 // =============================================================================
 // ASSISTANT PASS — lets the WhatsApp assistant book at the customer's own time.
 // -----------------------------------------------------------------------------
-// Shailen's rule (4 Dec 2026): when a customer asks for a time, the assistant may
-// book it on a 15-minute grid, even 15 minutes into another call (a call at
-// 1:00 PM still allows 12:45 PM or 1:15 PM). The public booking page keeps its
-// normal 30-minute grid with no overlap.
+// Shailen's rule (21 Dec 2026, replaces the 4 Dec 15-minute rule): the assistant
+// and Riya book only on the 30-minute grid (:00 and :30) and never into another
+// call, the same as the public booking page. The signature still lets them book
+// at the customer's own time.
 //
 // The WhatsApp app signs its booking with an HMAC of the request, keyed with the
 // Supabase service-role key both apps already hold. The key itself is never
@@ -13,8 +13,8 @@
 import { createHmac, timingSafeEqual } from 'crypto';
 
 /** The assistant's grid and the most a call may run into one other call. */
-export const ASSISTANT_STEP_MINUTES = 15;
-export const ASSISTANT_OVERLAP_MINUTES = 15;
+export const ASSISTANT_STEP_MINUTES = 30;
+export const ASSISTANT_OVERLAP_MINUTES = 0;
 
 export function assistantSignature(parts: string[]): string | null {
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY;

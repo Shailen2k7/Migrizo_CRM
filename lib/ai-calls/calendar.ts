@@ -1,8 +1,8 @@
 // =============================================================================
 // AI CALLER · CALENDAR — free times and booking, with the assistant's rules.
 // -----------------------------------------------------------------------------
-// Same rules as the WhatsApp assistant (Shailen, 4 Dec 2026): a 15-minute grid,
-// and a call may run up to 15 minutes into ONE other call. Bookings go through
+// Same rules as the WhatsApp assistant (Shailen, 21 Dec 2026): a 30-minute grid
+// (:00 and :30), never overlapping another call. Bookings go through
 // the normal booking endpoint, signed, so a call booked by phone is an ordinary
 // CRM meeting: same confirmation email, same reminders, same calendar.
 // =============================================================================
