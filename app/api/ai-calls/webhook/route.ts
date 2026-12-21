@@ -134,7 +134,9 @@ export async function POST(req: Request) {
 
   // something for a person to do → a follow-up for whoever queued the call
   const scheduledCallBack = outcome === 'callback_requested' && /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun)/.test(String(row.callback_note || ''));
-  const needsTeam = (outcome === 'callback_requested' && !scheduledCallBack) || (outcome === 'other' && spoke);
+  // A profile call queued by Oliver (no CV yet, 21 Dec 2026): Oliver reads the call and decides the next step himself.
+  const oliverProfileCall = !row.created_by && /For Shailen: Profile -/.test(String(row.callback_note || ''));
+  const needsTeam = !oliverProfileCall && ((outcome === 'callback_requested' && !scheduledCallBack) || (outcome === 'other' && spoke));
   if (needsTeam && row.lead_id) {
     const title = `AI call: ${row.name || 'lead'}: ${(row.callback_note || 'spoke but did not book, review the call').slice(0, 120)}`;
     await db.from('follow_ups').insert({

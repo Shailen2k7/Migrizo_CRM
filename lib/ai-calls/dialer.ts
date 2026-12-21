@@ -5,7 +5,20 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { bolna, bolnaKey } from '@/lib/ai-calls/bolna';
 import { inCallingWindow, todayKey, firstName, type CallSettings } from '@/lib/ai-calls/server';
-import { CALLER_NAME } from '@/lib/ai-calls/script';
+import {
+  CALLER_NAME, BOOK_GOAL, BOOK_REASON, PROFILE_GOAL, PROFILE_REASON,
+  AUS_GOAL, AUS_REASON, AUS_KNOWLEDGE, AUS_TOPIC, GTV_KNOWLEDGE, GTV_TOPIC,
+} from '@/lib/ai-calls/script';
+
+/** James's Australia tags (WhatsApp app, lib/aus/facts.ts) → how Riya names the route. */
+const AUS_ROUTE_NAME: Record<string, string> = { aus_189190: 'Skilled PR, subclass 189 or 190', aus_190: 'Skilled Nominated visa, subclass 190', aus_858: 'National Innovation Visa, subclass 858' };
+
+/** True once Bolna's agent has the prompt with the {{knowledge}} block (Update agent pressed after 21 Dec 2026). */
+async function ausScriptLive(agentId: string | null): Promise<boolean> {
+  if (!agentId) return false;
+  try { return JSON.stringify(await bolna(`/v2/agent/${encodeURIComponent(agentId)}`, { timeoutMs: 8000 })).includes('{{knowledge}}'); }
+  catch { return false; }
+}
 import { zonedToUtc } from '@/lib/scheduler/slots';
 
 interface QueuedRow {
@@ -44,6 +57,7 @@ export async function runWorkspace(db: SupabaseClient, s: CallSettings, opts: { 
   const { data: due } = await q.order('attempt', { ascending: true }).order('due_at', { ascending: true }).limit(room * 3);
 
   const offerPhones = await newYearOfferPhones(db, ws);
+  let ausLive: boolean | undefined;
   const placed: string[] = [], dropped: Record<string, string> = {};
   for (const row of (due || []) as QueuedRow[]) {
     if (placed.length >= room) break;
@@ -59,23 +73,55 @@ export async function runWorkspace(db: SupabaseClient, s: CallSettings, opts: { 
     if (!claimed?.length) continue;
     try {
       const lead = row.lead_id
-        ? (await db.from('leads').select('full_name, eligibility').eq('id', row.lead_id).maybeSingle()).data
+        ? (await db.from('leads').select('full_name, eligibility, eligibility_source, profile_received, cv_path, intake, industry, tags').eq('id', row.lead_id).maybeSingle()).data
         : null;
       const fullName = String(lead?.full_name || row.name || '');
+      // BOOK call when their profile was really seen (a CV, or a verdict from the CV or the team) and they are eligible;
+      // otherwise a PROFILE call (Shailen, 21 Dec 2026). A call with no lead (a test) is a BOOK call.
+      const seen = !!lead?.profile_received || !!lead?.cv_path || ['ai', 'manual'].includes(String(lead?.eligibility_source || ''));
+      const book = !lead || (['eligible', 'highly_eligible'].includes(String(lead.eligibility || '')) && seen);
+      // AUSTRALIA (21 Dec 2026): her Australia words, only for leads James assessed as a fit, and only once
+      // Bolna has the new script (Update agent pressed after this was deployed).
+      const tags: string[] = Array.isArray(lead?.tags) ? (lead!.tags as string[]) : [];
+      const aus = tags.includes('australia');
+      if (aus) {
+        const fit = tags.find((t) => AUS_ROUTE_NAME[t]);
+        ausLive ??= await ausScriptLive(s.agent_id);
+        const why = !fit ? 'an Australia lead not assessed as a fit' : !ausLive ? "Riya's Australia script is not on Bolna yet: press Update agent on the AI Calls page" : '';
+        if (why) {
+          await db.from('ai_calls').update({ status: 'cancelled', error: why, updated_at: new Date().toISOString() }).eq('id', row.id);
+          dropped[row.id] = why;
+          continue;
+        }
+      }
+      const ausRoute = AUS_ROUTE_NAME[tags.find((t) => AUS_ROUTE_NAME[t]) || ''] || '';
       const first = firstName(fullName);
       const vars: Record<string, string> = {
         first_name: first === 'there' ? 'the customer' : first,
         greeting: first === 'there' ? 'Hi, is this a good moment to talk?' : `Hi, am I speaking with ${first}?`,
         caller_name: CALLER_NAME,
-        eligibility_line: lead?.eligibility === 'highly_eligible'
-          ? 'Shailen has reviewed their profile and it looks strong: highly eligible.'
-          : 'Shailen has reviewed their profile and it looks eligible.',
+        eligibility_line: aus
+          ? `Our team assessed their profile on WhatsApp as a fit for the ${ausRoute}.`
+          : !book
+          ? 'They have not shared their CV yet, so Shailen has not seen their profile.'
+          : lead?.eligibility === 'highly_eligible'
+            ? 'Shailen has reviewed their profile and it looks strong: highly eligible.'
+            : 'Shailen has reviewed their profile and it looks eligible.',
+        form_line: formLine(lead?.intake, lead?.industry),
+        goal_block: aus ? AUS_GOAL : book ? BOOK_GOAL : PROFILE_GOAL,
+        reason_step: aus ? AUS_REASON : book ? BOOK_REASON : PROFILE_REASON,
+        ...(aus ? AUS_TOPIC : GTV_TOPIC),
+        knowledge: aus ? AUS_KNOWLEDGE : GTV_KNOWLEDGE,
+        aus_route: ausRoute,
         fee_line: offerPhones.has(row.phone_e164)
           ? "Migrizo's professional fee is £2,000 for them, because they received the New Year offer of £1,000 off the usual £3,000. It is paid in instalments; Shailen confirms the exact split on the call. If they ask when the offer ends, say it is for a limited period; never give a date."
           : "Migrizo's professional fee is a fixed £3,000, paid in four instalments as the work progresses: £500 at the start, £1,000, £1,000, and £500 at endorsement submission.",
         // the live tools send this back, so the CRM knows which call (and whether it is a test)
         ai_call_id: row.id,
       };
+      // The goal and reason texts mention their name: filled in here, so nothing depends on Bolna filling a value inside a value.
+      for (const k of ['goal_block', 'reason_step'] as const) vars[k] = vars[k].split('{{first_name}}').join(vars.first_name).split('{{aus_route}}').join(ausRoute);
+      vars.knowledge = vars.knowledge.split('{{fee_line}}').join(vars.fee_line);
       const call = await bolna<{ execution_id?: string; status?: string }>('/call', {
         method: 'POST',
         body: { agent_id: s.agent_id, recipient_phone_number: row.phone_e164, from_phone_number: s.from_number, user_data: vars },
@@ -93,6 +139,15 @@ export async function runWorkspace(db: SupabaseClient, s: CallSettings, opts: { 
     }
   }
   return { ws, placed: placed.length, dropped, today, live };
+}
+
+/** What they told us on the enquiry form, for the caller to confirm rather than ask again. */
+function formLine(intake: unknown, industry: unknown): string {
+  const f = (intake && typeof intake === 'object' ? intake : {}) as Record<string, unknown>;
+  const field = String(f.expertise || '').replace(/_+$/, '') || ({ tech: 'technology', research: 'research', art: 'arts' } as Record<string, string>)[String(industry || '')] || '';
+  const parts = [field && `field: ${field}`, f.experience && `experience: ${f.experience}`, f.current_role && `role: ${f.current_role}`, f.evidence && `achievements: ${f.evidence}`]
+    .filter(Boolean).map((x) => String(x).slice(0, 80));
+  return parts.length ? `On the enquiry form they said: ${parts.join('; ')}.` : '';
 }
 
 /** Null when it's fine to call this person now; otherwise the reason not to. */

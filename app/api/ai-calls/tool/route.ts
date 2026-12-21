@@ -170,6 +170,19 @@ async function handle(req: Request, raw: string, name: string): Promise<Response
         return say('Noted. The team will follow up with them.');
       }
 
+      case 'save_profile': {
+        // A profile call (no CV yet): what they said about their work goes into the call's notes
+        // (and so the CRM note after the call), where Oliver and Shailen read it.
+        const part = (k: string, label: string) => { const v = String(args[k] || '').replace(/\s+/g, ' ').trim().slice(0, 120); return v ? `${label} ${v}` : ''; };
+        const profile = [part('field_and_role', ''), part('years', 'years:'), part('qualification', 'qualification:'), part('highlights', 'highlights:')].filter(Boolean).join('; ').trim();
+        if (!profile) return say('Noted.');
+        if (test) return say('Profile noted.');
+        const prev = String(row!.callback_note || '').split(' | ').filter((x) => !x.startsWith('For Shailen: Profile -'));
+        const merged = [`For Shailen: Profile - ${profile}`, ...prev.filter(Boolean)].join(' | ');
+        await db.from('ai_calls').update({ callback_note: merged.slice(0, 900), updated_at: new Date().toISOString() }).eq('id', row!.id);
+        return say('Profile noted.');
+      }
+
       case 'note_for_shailen': {
         const note = String(args.note || '').replace(/\s+/g, ' ').trim().slice(0, 300);
         if (!note) return say('Noted.');
