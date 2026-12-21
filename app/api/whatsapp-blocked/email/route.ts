@@ -33,8 +33,8 @@ const CLOSED = new Set(['won', 'invoice_sent', 'junk', 'lost']);
 const STORE_KEY = 'meta_block_email_log';
 const PER_RUN = 8;
 const IMAGE = 'email-assets/whatsapp-blocked.png';
-const WA_NUMBER = '+44 7887 348822';
-const WA_LINK = `https://wa.me/447887348822?text=${encodeURIComponent('Hi Migrizo, I got your email about my visa enquiry.')}`;
+const WA_NUMBER = '+44 7384 686480';
+const WA_LINK = `https://wa.me/447384686480?text=${encodeURIComponent('Hi Migrizo, I got your email about my visa enquiry.')}`;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 type Log = Record<string, { at?: string; err?: string; tries?: number }>;
