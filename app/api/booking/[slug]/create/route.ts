@@ -44,10 +44,32 @@ export async function POST(req: Request, { params }: { params: Promise<{ slug: s
   // The WhatsApp assistant and the AI caller book at the customer's own time on a 15-minute grid.
   const assistant = isAssistantRequest(req, [slug, starts.toISOString(), email]);
   const ends = new Date(starts.getTime() + member.slot_minutes * 60000);
-  const { data: busyRows } = await admin.from('meetings')
-    .select('starts_at, ends_at').eq('member_id', member.id).eq('status', 'upcoming')
+
+  // ONE PERSON, ONE CALL (Shailen, 23 Dec 2026: Ekta booked 12:00 and 12:30). Someone who already has
+  // an upcoming call here, by email or phone, gets that call MOVED to the new time, never a second one.
+  const last10 = (p: string | null | undefined) => { const d = (p || '').replace(/\D/g, ''); return d.length >= 10 ? d.slice(-10) : ''; };
+  const phone10 = last10(body.phone);
+  type Own = { id: string; starts_at: string; ends_at: string; client_email: string | null; client_phone: string | null; manage_token: string; meet_link: string | null; created_at: string };
+  const ownCalls = async (): Promise<Own[]> => {
+    const { data, error: ownErr } = await admin.from('meetings')
+      .select('id, starts_at, ends_at, client_email, client_phone, manage_token, meet_link, created_at')
+      .eq('member_id', member.id).eq('status', 'upcoming').gt('starts_at', new Date().toISOString())
+      .order('created_at', { ascending: true }).limit(1000);
+    if (ownErr) throw new Error(ownErr.message);
+    return ((data || []) as Own[]).filter((m) => (m.client_email || '').trim().toLowerCase() === email || (!!phone10 && last10(m.client_phone) === phone10));
+  };
+  let own: Own[];
+  try { own = await ownCalls(); } catch { return NextResponse.json({ ok: false, reason: 'try_again' }, { status: 500 }); }
+  // The same time again (a double click, or a repeat of a booking that landed): it is already booked.
+  const same = own.find((m) => new Date(m.starts_at).getTime() === starts.getTime());
+  if (same) return NextResponse.json({ ok: true, token: same.manage_token, meetLink: same.meet_link || null });
+  const existing = own[0] || null;
+
+  const { data: busyAll } = await admin.from('meetings')
+    .select('id, starts_at, ends_at').eq('member_id', member.id).eq('status', 'upcoming')
     .gte('starts_at', new Date(starts.getTime() - 24 * 3600 * 1000).toISOString())
     .lte('starts_at', new Date(starts.getTime() + 24 * 3600 * 1000).toISOString());
+  const busyRows = (busyAll || []).filter((b) => !own.some((o) => o.id === b.id));   // their own call is about to move
   // The same settings the booking page used must be re-applied here, or a
   // stale tab could post a slot that is no longer offered — past a day the
   // founder has since blocked, inside the notice window, or over the daily cap.
@@ -92,16 +114,41 @@ export async function POST(req: Request, { params }: { params: Promise<{ slug: s
     if (byPhone && byPhone.length) leadId = byPhone[0].id;
   }
 
-  const token = randomBytes(18).toString('hex');
-  const { data: meeting, error } = await admin.from('meetings').insert({
+  const token = existing?.manage_token || randomBytes(18).toString('hex');
+  const fields = { starts_at: starts.toISOString(), ends_at: ends.toISOString() };
+  const { data: meeting, error } = existing ? await admin.from('meetings')
+    .update({ ...fields, ...(body.note ? { notes: body.note } : {}), updated_at: new Date().toISOString() })
+    .eq('id', existing.id).eq('status', 'upcoming').select('id, created_at').single()
+    : await admin.from('meetings').insert({
     workspace_id: member.workspace_id, member_id: member.id, lead_id: leadId,
     client_name: name, client_email: email, client_phone: body.phone || null,
     client_tz: body.tz || member.timezone,
-    starts_at: starts.toISOString(), ends_at: ends.toISOString(),
+    ...fields,
     status: 'upcoming', notes: body.note || null,
     meet_link: member.meeting_link || null, manage_token: token,
-  }).select('id').single();
+  }).select('id, created_at').single();
   if (error || !meeting) return NextResponse.json({ ok: false, reason: error?.message }, { status: 500 });
+
+  if (existing) {
+    // Old reminders stop; any further calls they hold are cancelled, so only this one is left.
+    await admin.from('meeting_reminders').update({ status: 'skipped' }).in('meeting_id', own.map((o) => o.id)).eq('status', 'queued');
+    for (const extra of own.slice(1)) {
+      await admin.from('meetings').update({ status: 'cancelled', updated_at: new Date().toISOString() }).eq('id', extra.id).eq('status', 'upcoming');
+      await admin.from('meeting_activity').insert({ meeting_id: extra.id, workspace_id: member.workspace_id, event: 'cancelled', meta: { by: 'system', reason: 'duplicate: one call per person' } });
+    }
+  } else {
+    // Two requests in the same second both pass the checks above: the first one saved keeps the call.
+    const { data: near } = await admin.from('meetings').select('id, starts_at, ends_at, client_email, client_phone, manage_token, meet_link, created_at')
+      .eq('member_id', member.id).eq('status', 'upcoming').gt('starts_at', new Date().toISOString()).neq('id', meeting.id).limit(1000);
+    const first = ((near || []) as Own[]).filter((m) => m.created_at < meeting.created_at || (m.created_at === meeting.created_at && m.id < meeting.id));
+    const mine = first.find((m) => (m.client_email || '').trim().toLowerCase() === email || (!!phone10 && last10(m.client_phone) === phone10));
+    const clash = first.find((m) => new Date(m.starts_at) < ends && new Date(m.ends_at) > starts);
+    if (mine || clash) {
+      await admin.from('meetings').delete().eq('id', meeting.id);
+      if (mine && new Date(mine.starts_at).getTime() === starts.getTime()) return NextResponse.json({ ok: true, token: mine.manage_token, meetLink: mine.meet_link || null });
+      return NextResponse.json({ ok: false, reason: 'slot_taken' }, { status: 409 });
+    }
+  }
 
   // Queue the reminder schedule (skip offsets already in the past).
   const now = Date.now();
@@ -118,7 +165,8 @@ export async function POST(req: Request, { params }: { params: Promise<{ slug: s
 
   await admin.from('meeting_activity').insert({
     meeting_id: meeting.id, workspace_id: member.workspace_id,
-    event: 'booked', meta: { name, email, starts_at: starts.toISOString(), lead_id: leadId },
+    event: existing ? 'rescheduled' : 'booked',
+    meta: existing ? { by: 'client', from: existing.starts_at, to: starts.toISOString(), reason: 'booked again: moved, one call per person' } : { name, email, starts_at: starts.toISOString(), lead_id: leadId },
   });
 
   // Instant confirmation email (logged as a reminder row for delivery status).
@@ -153,7 +201,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ slug: s
         try {
           await webpush.sendNotification(
             { endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } },
-            JSON.stringify({ title: '📅 New meeting booked', body: `${name} · ${whenLocal}`, url: '/meetings' })
+            JSON.stringify({ title: existing ? '📅 Meeting moved' : '📅 New meeting booked', body: `${name} · ${whenLocal}`, url: '/meetings' })
           );
         } catch { /* stale subscription */ }
       }

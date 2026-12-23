@@ -16,6 +16,7 @@
 // Secured by CRON_SECRET — same header as the campaign drain.
 // =============================================================================
 import { NextResponse } from 'next/server';
+import { loadClientCheck } from '@/lib/clients';
 import { createClient } from '@supabase/supabase-js';
 import { wrapCampaignEmail } from '@/lib/email/campaign-shell';
 
@@ -108,7 +109,11 @@ export async function POST(req: Request) {
     });
   }
 
+  const clientOf = new Map<string, Awaited<ReturnType<typeof loadClientCheck>>>();
+  for (const ws of wsIds) clientOf.set(ws, await loadClientCheck(admin, ws));
+
   for (const r of due) {
+    if (clientOf.get(r.workspace_id)!({ leadId: r.lead_id, email: r.lead_email })) continue;   // a paying client
     if (sent + failed >= BATCH) break;
     const left = remaining.get(r.workspace_id) ?? 0;
     if (left <= 0) { capped++; continue; }

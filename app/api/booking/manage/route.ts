@@ -5,7 +5,7 @@ import { createClient } from '@supabase/supabase-js';
 import { computeSlots, type WorkingHours } from '@/lib/scheduler/slots';
 import { loadExternalBusy } from '@/lib/scheduler/external-busy';
 import { isAssistantRequest, ASSISTANT_STEP_MINUTES, ASSISTANT_OVERLAP_MINUTES } from '@/lib/scheduler/assistant-pass';
-import { renderMeetingEmail } from '@/lib/email/meeting-emails';
+import { renderMeetingEmail, renderNoProfileCancel } from '@/lib/email/meeting-emails';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -41,7 +41,7 @@ export async function GET(req: Request) {
 
 export async function POST(req: Request) {
   const db = admin(); if (!db) return NextResponse.json({ ok: false }, { status: 500 });
-  let body: { token?: string; action?: 'cancel' | 'reschedule'; newStartsAt?: string };
+  let body: { token?: string; action?: 'cancel' | 'reschedule'; newStartsAt?: string; reason?: string };
   try { body = await req.json(); } catch { return NextResponse.json({ ok: false, reason: 'bad_json' }, { status: 400 }); }
   const loaded = await loadByToken(db, body.token || '');
   if (!loaded) return NextResponse.json({ ok: false, reason: 'not_found' }, { status: 404 });
@@ -49,9 +49,27 @@ export async function POST(req: Request) {
   if (m.status !== 'upcoming') return NextResponse.json({ ok: false, reason: 'not_upcoming' }, { status: 400 });
 
   if (body.action === 'cancel') {
+    // Charlotte (the call screener) signs her cancels: the customer is told by email as well as on WhatsApp.
+    const screener = isAssistantRequest(req, ['cancel', body.token || '']);
     await db.from('meetings').update({ status: 'cancelled', updated_at: new Date().toISOString() }).eq('id', m.id);
     await db.from('meeting_reminders').update({ status: 'skipped' }).eq('meeting_id', m.id).eq('status', 'queued');
-    await db.from('meeting_activity').insert({ meeting_id: m.id, workspace_id: m.workspace_id, event: 'cancelled', meta: { by: 'client' } });
+    await db.from('meeting_activity').insert({ meeting_id: m.id, workspace_id: m.workspace_id, event: 'cancelled', meta: screener ? { by: 'screener', reason: (body.reason || '').slice(0, 300) } : { by: 'client' } });
+    if (screener && m.client_email) {
+      let emailed = false;
+      try {
+        const apiKey = process.env.RESEND_API_KEY, from = process.env.NOTIFY_FROM;
+        if (apiKey && from) {
+          const mail = renderNoProfileCancel({ clientName: m.client_name || 'there', startsAt: new Date(m.starts_at), clientTz: m.client_tz || member.timezone });
+          const res = await fetch('https://api.resend.com/emails', {
+            method: 'POST', headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ from, reply_to: process.env.REPLY_TO || 'info@migrizo.com', to: [m.client_email], subject: mail.subject, html: mail.html, text: mail.text }),
+            signal: AbortSignal.timeout(6000),
+          });
+          emailed = res.ok;
+        }
+      } catch { /* the call is cancelled either way */ }
+      return NextResponse.json({ ok: true, emailed });
+    }
     return NextResponse.json({ ok: true });
   }
 

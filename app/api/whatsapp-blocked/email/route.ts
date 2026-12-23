@@ -21,6 +21,7 @@
 // Secured by CRON_SECRET, same header as the other CRM clocks.
 // =============================================================================
 import { NextResponse } from 'next/server';
+import { loadClientCheck } from '@/lib/clients';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
 export const runtime = 'nodejs';
@@ -114,10 +115,12 @@ async function runWorkspace(db: SupabaseClient, ws: string, cap: number, apiKey:
   const noEmail = new Set(((emailSupp || []) as { email: string }[]).map((s) => (s.email || '').trim().toLowerCase()));
   const saidStop = new Set(((waSupp || []) as { phone_e164: string }[]).map((s) => s.phone_e164));
 
+  const isClient = await loadClientCheck(db, ws);
   const queue = silent.filter((c) => {
     const l = leads.get(c.lead_id!);
     const email = (l?.email || '').trim().toLowerCase();
-    return !!l && !l.retired_at && !CLOSED.has(l.stage || '') && EMAIL_RE.test(email) && !noEmail.has(email) && !saidStop.has(c.phone_e164);
+    return !!l && !l.retired_at && !CLOSED.has(l.stage || '') && EMAIL_RE.test(email) && !noEmail.has(email) && !saidStop.has(c.phone_e164)
+      && !isClient({ leadId: l.id, phone: c.phone_e164, email });
   }).sort((a, b) => refused.get(b.id)!.last - refused.get(a.id)!.last)   // freshest refusals first
     .slice(0, 40);
 

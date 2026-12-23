@@ -33,7 +33,7 @@ function fmtWhen(d: Date, tz: string): string {
   try {
     return new Intl.DateTimeFormat('en-GB', {
       timeZone: tz, weekday: 'long', day: 'numeric', month: 'long',
-      hour: 'numeric', minute: '2-digit', hour12: true, timeZoneName: 'short',
+      hour: 'numeric', minute: '2-digit', hourCycle: 'h12', timeZoneName: 'short',
     }).format(d);
   } catch {
     return d.toUTCString();
@@ -215,4 +215,23 @@ Regards,
 ${m.memberName}
 Migrizo · www.migrizo.com · info@migrizo.com`;
   return { subject: c.subject(''), html, text };
+}
+
+/** Charlotte cancelled the call because no profile was shared: the same words as the WhatsApp template sc3. */
+export function renderNoProfileCancel(m: { clientName: string; startsAt: Date; clientTz: string }): { subject: string; html: string; text: string } {
+  const when = fmtWhen(m.startsAt, m.clientTz || 'Asia/Kolkata');
+  const first = m.clientName.trim().split(/\s+/)[0] || 'there';
+  const l1 = `As we could not confirm your profile, we have cancelled your call on ${when}.`;
+  const l2 = 'Share your LinkedIn or CV on WhatsApp or by replying to this email, and we will rebook you.';
+  const html = `<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width, initial-scale=1"/></head>
+<body style="margin:0;padding:28px 12px;background:#EEF1F8;font-family:'Segoe UI',Arial,Helvetica,sans-serif;">
+  <table role="presentation" align="center" width="600" cellpadding="0" cellspacing="0" style="max-width:600px;width:100%;background:#ffffff;border-radius:16px;">
+    <tr><td style="padding:26px 34px 0;"><img src="${LOGO}" alt="Migrizo" width="176" style="display:block;max-width:176px;height:auto;"/></td></tr>
+    <tr><td style="padding:22px 34px 34px;font-size:14.5px;line-height:1.75;color:${INK};">
+      <p style="margin:0 0 14px;">Hi ${esc(first)},</p><p style="margin:0 0 14px;">${esc(l1)}</p><p style="margin:0 0 18px;">${esc(l2)}</p><p style="margin:0;">Regards,<br/><b>Team Migrizo</b></p>
+    </td></tr>
+  </table>
+</body></html>`;
+  return { subject: 'Your Migrizo call has been cancelled', html, text: `Hi ${first},\n\n${l1}\n\n${l2}\n\nRegards,\nTeam Migrizo` };
 }

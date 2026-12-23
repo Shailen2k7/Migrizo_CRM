@@ -12,6 +12,7 @@
 // Secured by CRON_SECRET, same header as the other CRM clocks.
 // =============================================================================
 import { NextResponse } from 'next/server';
+import { loadClientCheck } from '@/lib/clients';
 import { createClient } from '@supabase/supabase-js';
 
 export const runtime = 'nodejs';
@@ -36,7 +37,7 @@ const DOC: Record<string, { files: string[]; visa: string }> = {
 };
 
 type Log = Record<string, { m1?: string; m2?: string; err?: string; tries?: number }>;
-type Lead = { id: string; full_name: string | null; email: string | null; stage: string | null; tags: string[] | null };
+type Lead = { id: string; full_name: string | null; email: string | null; phone: string | null; stage: string | null; tags: string[] | null };
 
 export async function POST(req: Request) {
   const secret = req.headers.get('x-cron-secret');
@@ -63,11 +64,12 @@ export async function POST(req: Request) {
     let left = Math.min(PER_RUN, (Number(rule.daily_cap) || 40) - sentToday);
     if (left <= 0) { out[ws] = { skipped: 'daily limit reached' }; continue; }
 
-    const { data: leadRows } = await db.from('leads').select('id, full_name, email, stage, tags')
+    const { data: leadRows } = await db.from('leads').select('id, full_name, email, phone, stage, tags')
       .eq('workspace_id', ws).is('retired_at', null).not('email', 'is', null).overlaps('tags', FIT).limit(1000);
     const { data: suppRows } = await db.from('email_suppressions').select('email').eq('workspace_id', ws);
     const unsub = new Set(((suppRows || []) as { email: string }[]).map((x) => (x.email || '').trim().toLowerCase()));
-    const leads = ((leadRows || []) as Lead[]).filter((l) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test((l.email || '').trim()) && !CLOSED.has(l.stage || '') && !unsub.has((l.email || '').trim().toLowerCase()));
+    const isClient = await loadClientCheck(db, ws);
+    const leads = ((leadRows || []) as Lead[]).filter((l) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test((l.email || '').trim()) && !CLOSED.has(l.stage || '') && !unsub.has((l.email || '').trim().toLowerCase()) && !isClient({ leadId: l.id, phone: l.phone, email: l.email }));
     const pending = leads.filter((l) => !log[l.id]?.m1 || (!log[l.id]?.m2 && now - Date.parse(log[l.id]!.m1!) >= REMIND_AFTER)).slice(0, 60);
     const ids = pending.map((l) => l.id);
     const { data: mt } = ids.length ? await db.from('meetings').select('lead_id').in('lead_id', ids).in('status', ['upcoming', 'completed']) : { data: [] };

@@ -2,6 +2,7 @@
 // AI CALLER · DIALER LOGIC — used by the 2-minute clock and by "Test call".
 // See app/api/ai-calls/dial/route.ts for the rules.
 // =============================================================================
+import { loadClientCheck } from '@/lib/clients';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { bolna, bolnaKey } from '@/lib/ai-calls/bolna';
 import { inCallingWindow, todayKey, firstName, type CallSettings } from '@/lib/ai-calls/server';
@@ -157,6 +158,7 @@ async function reasonNotToCall(db: SupabaseClient, row: QueuedRow): Promise<stri
   if (!lead) return 'lead deleted';
   if (['junk', 'lost', 'won'].includes(lead.stage) || lead.won_at) return `stage is ${lead.stage}`;
   if (lead.retired_at) return 'lead retired';
+  if ((await loadClientCheck(db, row.workspace_id))({ leadId: row.lead_id, phone: row.phone_e164 })) return 'a paying client';
   const [{ data: mtg }, { data: declined }, { data: onCall }] = await Promise.all([
     db.from('meetings').select('id').eq('lead_id', row.lead_id).eq('status', 'upcoming').gte('starts_at', new Date().toISOString()).limit(1),
     db.from('ai_calls').select('id').eq('lead_id', row.lead_id).in('outcome', ['not_interested', 'wrong_number']).limit(1),
