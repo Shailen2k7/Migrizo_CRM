@@ -80,6 +80,17 @@ export function AppShell({ user, workspace, role, canViewPayments, initialLeads,
     return () => window.removeEventListener('keydown', onKey);
   }, [toggleNav]);
 
+  // "Open in CRM" from Taskorra and the WhatsApp chat: ?lead=<id> opens that lead (26 Dec 2026).
+  // Taken off the address at once, so a refresh or the back button does not reopen it.
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    const id = url.searchParams.get('lead');
+    if (!id || !/^[0-9a-f-]{36}$/i.test(id)) return;
+    setDrawerLeadId(id);
+    url.searchParams.delete('lead');
+    window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
+  }, [pathname]);
+
   const ui: UIState = {
     openAddLead: useCallback(() => setAddLeadOpen(true), []),
     openImport: useCallback(() => setImportOpen(true), []),

@@ -467,6 +467,8 @@ function MeetingDrawer({ m, member, onClose, onStatus, workspaceId, userId, onNo
         await supabase.from('meeting_activity').insert({ meeting_id: m.id, workspace_id: workspaceId, event: 'rescheduled', meta: { by: 'staff', to: starts.toISOString() } });
         const { data } = await supabase.from('meeting_reminders').select('*').eq('meeting_id', m.id).order('send_at');
         setReminders((data as Reminder[]) || []);
+        // The customer hears about the new time by email (26 Dec 2026); on WhatsApp the chat app tells them.
+        if (m.status === 'upcoming' && starts.getTime() > now) void callManage({ action: 'moved_notice' });
       } else {
         await supabase.from('meeting_activity').insert({ meeting_id: m.id, workspace_id: workspaceId, event: 'details_updated', meta: { by: 'staff' } });
       }
@@ -478,6 +480,26 @@ function MeetingDrawer({ m, member, onClose, onStatus, workspaceId, userId, onNo
     } finally {
       setSaving(false);
     }
+  }
+
+  // ── Cancel, and tell the customer (26 Dec 2026) ─────────────────────────
+  // It used to change the status only: the customer was never told.
+  const [cancelAsk, setCancelAsk] = useState(false);
+  const [cancelling, setCancelling] = useState<'only' | 'offer' | null>(null);
+  async function callManage(body: Record<string, unknown>): Promise<{ ok?: boolean; emailed?: boolean; reason?: string }> {
+    try {
+      const res = await fetch('/api/booking/manage', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: m.manage_token, by: 'staff', ...body }) });
+      return await res.json();
+    } catch { return { ok: false }; }
+  }
+  async function cancelCall(offer: boolean) {
+    setCancelling(offer ? 'offer' : 'only');
+    const r = await callManage({ action: 'cancel', offer });
+    setCancelling(null);
+    if (!r.ok) { toast.error(r.reason === 'not_upcoming' ? 'This call is no longer upcoming. Refresh the page.' : 'Could not cancel. Please try again.'); return; }
+    setCancelAsk(false);
+    onUpdated({ status: 'cancelled' });
+    toast.success(r.emailed ? 'Call cancelled. The customer has been emailed.' : 'Call cancelled. The email did not go, so please tell the customer.');
   }
 
   async function deleteMeeting() {
@@ -630,12 +652,24 @@ function MeetingDrawer({ m, member, onClose, onStatus, workspaceId, userId, onNo
 
         {/* Status */}
         <div className="text-[11px] font-bold uppercase tracking-wide text-muted mb-1.5">Status</div>
-        <div className="flex gap-1.5 flex-wrap mb-5">
+        <div className={cn('flex gap-1.5 flex-wrap', cancelAsk ? 'mb-3' : 'mb-5')}>
           {Object.entries(STATUS_META).map(([k, s]) => (
-            <button key={k} onClick={() => onStatus(k)} className={cn('text-[11.5px] font-bold rounded-full px-3 py-1.5 border transition', m.status === k ? 'border-transparent' : 'border-border bg-surface text-muted hover:text-ink')}
+            <button key={k} onClick={() => { if (k === 'cancelled' && m.status === 'upcoming' && new Date(m.starts_at).getTime() > Date.now()) setCancelAsk(true); else { setCancelAsk(false); onStatus(k); } }} className={cn('text-[11.5px] font-bold rounded-full px-3 py-1.5 border transition', m.status === k ? 'border-transparent' : 'border-border bg-surface text-muted hover:text-ink')}
               style={m.status === k ? { background: s.bg, color: s.fg } : undefined}>{s.label}</button>
           ))}
         </div>
+
+        {cancelAsk && (
+          <div className="panel panel-pad mb-5">
+            <div className="text-[13px] font-semibold text-ink">Cancel this call?</div>
+            <p className="text-[12px] text-muted mt-0.5 mb-3">{m.client_name.split(' ')[0]} is told by email, and on WhatsApp if they wrote in the last 24 hours.</p>
+            <div className="flex gap-2 flex-wrap">
+              <button onClick={() => void cancelCall(true)} disabled={!!cancelling} className="btn btn-primary btn-sm">{cancelling === 'offer' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null} Cancel and offer a new time</button>
+              <button onClick={() => void cancelCall(false)} disabled={!!cancelling} className="btn btn-sm" style={{ background: '#FDECEC', color: '#B91C1C', border: '1px solid #F5C6C6' }}>{cancelling === 'only' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null} Cancel only</button>
+              <button onClick={() => setCancelAsk(false)} disabled={!!cancelling} className="btn btn-outline btn-sm">Keep the call</button>
+            </div>
+          </div>
+        )}
 
         {/* Notes */}
         <div className="text-[11px] font-bold uppercase tracking-wide text-muted mb-1.5">Meeting notes</div>

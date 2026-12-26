@@ -25,6 +25,8 @@ export interface MeetingEmailInput {
   clientTz: string;      // shown in the client's own timezone
   meetLink: string | null;
   manageToken: string;
+  /** Shailen's team moved the call (26 Dec 2026): the same email, saying so. */
+  moved?: boolean;
 }
 
 function esc(s: string) { return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
@@ -52,6 +54,8 @@ const COPY: Record<ReminderKind, { subject: (s: string) => string; headline: str
   // reads one message twice rather than two different ones.
   thanks:   { subject: () => `Thank you for speaking with Migrizo today`, headline: 'Thank you for your time today', line: 'It was great speaking with you. We look forward to staying connected and taking this discussion forward.' },
 };
+
+const MOVED: (typeof COPY)[ReminderKind] = { subject: (s) => `New time for your Migrizo consultation — ${s}`, headline: 'Your meeting has a new time', line: 'We have moved your consultation. Here is the new time. If it does not suit you, you can pick another one below.' };
 
 const LINKEDIN = 'https://www.linkedin.com/in/shailendra-pathak/';
 const CHANNEL = 'https://whatsapp.com/channel/0029Vb8ysOpAInPkWlJUxv0Z';
@@ -82,7 +86,7 @@ ${CHANNEL}`;
 
 export function renderMeetingEmail(m: MeetingEmailInput): { subject: string; html: string; text: string } {
   if (m.kind === 'thanks') return renderThanks(m);
-  const c = COPY[m.kind];
+  const c = m.moved ? MOVED : COPY[m.kind];
   const when = fmtWhen(m.startsAt, m.clientTz || 'Asia/Kolkata');
   const dateShort = new Intl.DateTimeFormat('en-GB', { timeZone: m.clientTz || 'Asia/Kolkata', day: 'numeric', month: 'short' }).format(m.startsAt);
   const mins = Math.round((m.endsAt.getTime() - m.startsAt.getTime()) / 60000);
@@ -234,4 +238,27 @@ export function renderNoProfileCancel(m: { clientName: string; startsAt: Date; c
   </table>
 </body></html>`;
   return { subject: 'Your Migrizo call has been cancelled', html, text: `Hi ${first},\n\n${l1}\n\n${l2}\n\nRegards,\nTeam Migrizo` };
+}
+
+/** Shailen's team cancelled the call (26 Dec 2026). With an offer: one button to pick a new time. */
+export function renderStaffCancel(m: { clientName: string; memberName: string; startsAt: Date; clientTz: string; bookUrl: string | null }): { subject: string; html: string; text: string } {
+  const when = fmtWhen(m.startsAt, m.clientTz || 'Asia/Kolkata');
+  const first = m.clientName.trim().split(/\s+/)[0] || 'there';
+  const l1 = m.bookUrl ? `We are sorry, we had to cancel your call with ${m.memberName} on ${when}.` : `Your call with ${m.memberName} on ${when} has been cancelled.`;
+  const l2 = m.bookUrl ? 'Please pick a new time that suits you.' : 'If you have any questions, just reply to this email.';
+  const button = m.bookUrl ? `
+      <table role="presentation" cellpadding="0" cellspacing="0" style="margin:4px 0 22px;"><tr><td bgcolor="${GOLD}" style="border-radius:12px;">
+        <a href="${m.bookUrl}" target="_blank" style="display:block;padding:14px 22px;font-size:14.5px;font-weight:800;color:${NAVY};border-radius:12px;text-decoration:none;">Pick a new time</a>
+      </td></tr></table>` : '';
+  const html = `<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width, initial-scale=1"/></head>
+<body style="margin:0;padding:28px 12px;background:#EEF1F8;font-family:'Segoe UI',Arial,Helvetica,sans-serif;">
+  <table role="presentation" align="center" width="600" cellpadding="0" cellspacing="0" style="max-width:600px;width:100%;background:#ffffff;border-radius:16px;">
+    <tr><td style="padding:26px 34px 0;"><img src="${LOGO}" alt="Migrizo" width="176" style="display:block;max-width:176px;height:auto;"/></td></tr>
+    <tr><td style="padding:22px 34px 34px;font-size:14.5px;line-height:1.75;color:${INK};">
+      <p style="margin:0 0 14px;">Hi ${esc(first)},</p><p style="margin:0 0 14px;">${esc(l1)}</p><p style="margin:0 0 18px;">${esc(l2)}</p>${button}<p style="margin:0;">Regards,<br/><b>Team Migrizo</b></p>
+    </td></tr>
+  </table>
+</body></html>`;
+  return { subject: m.bookUrl ? 'Your Migrizo call: please pick a new time' : 'Your Migrizo call has been cancelled', html, text: `Hi ${first},\n\n${l1}\n\n${l2}${m.bookUrl ? `\n${m.bookUrl}` : ''}\n\nRegards,\nTeam Migrizo` };
 }

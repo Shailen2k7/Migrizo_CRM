@@ -68,7 +68,10 @@ export async function updateSession(request: NextRequest) {
   if (!user && !isPublic) {
     const u = request.nextUrl.clone();
     u.pathname = '/login';
-    u.searchParams.set('next', path);
+    // a direct link to one lead (from Taskorra) still opens it after signing in
+    const lead = u.searchParams.get('lead');
+    u.searchParams.delete('lead');
+    u.searchParams.set('next', lead && /^[0-9a-f-]{36}$/i.test(lead) ? `${path}?lead=${lead}` : path);
     return NextResponse.redirect(u);
   }
 

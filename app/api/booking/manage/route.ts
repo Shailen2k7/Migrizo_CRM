@@ -5,7 +5,7 @@ import { createClient } from '@supabase/supabase-js';
 import { computeSlots, type WorkingHours } from '@/lib/scheduler/slots';
 import { loadExternalBusy } from '@/lib/scheduler/external-busy';
 import { isAssistantRequest, ASSISTANT_STEP_MINUTES, ASSISTANT_OVERLAP_MINUTES } from '@/lib/scheduler/assistant-pass';
-import { renderMeetingEmail, renderNoProfileCancel } from '@/lib/email/meeting-emails';
+import { renderMeetingEmail, renderNoProfileCancel, renderStaffCancel } from '@/lib/email/meeting-emails';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -14,6 +14,22 @@ function admin() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL, key = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!url || !key) return null;
   return createClient(url, key, { auth: { persistSession: false } });
+}
+
+const SITE = 'https://crm.migrizo.com';
+
+/** One email to the customer. True when Resend took it; a failed email never undoes the change. */
+async function sendMail(to: string | null, mail: { subject: string; html: string; text: string }): Promise<boolean> {
+  const apiKey = process.env.RESEND_API_KEY, from = process.env.NOTIFY_FROM;
+  if (!to || !apiKey || !from) return false;
+  try {
+    const res = await fetch('https://api.resend.com/emails', {
+      method: 'POST', headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ from, reply_to: process.env.REPLY_TO || 'info@migrizo.com', to: [to], subject: mail.subject, html: mail.html, text: mail.text }),
+      signal: AbortSignal.timeout(6000),
+    });
+    return res.ok;
+  } catch { return false; }
 }
 
 async function loadByToken(db: NonNullable<ReturnType<typeof admin>>, token: string) {
@@ -41,12 +57,41 @@ export async function GET(req: Request) {
 
 export async function POST(req: Request) {
   const db = admin(); if (!db) return NextResponse.json({ ok: false }, { status: 500 });
-  let body: { token?: string; action?: 'cancel' | 'reschedule'; newStartsAt?: string; reason?: string };
+  // by: 'staff' = Shailen's team did it, from Taskorra, this CRM or the WhatsApp chat (26 Dec 2026). The
+  // customer is then told by email here, and on WhatsApp by the chat app when their chat is open.
+  let body: { token?: string; action?: 'cancel' | 'reschedule' | 'moved_notice'; newStartsAt?: string; reason?: string; by?: 'staff'; offer?: boolean };
   try { body = await req.json(); } catch { return NextResponse.json({ ok: false, reason: 'bad_json' }, { status: 400 }); }
   const loaded = await loadByToken(db, body.token || '');
   if (!loaded) return NextResponse.json({ ok: false, reason: 'not_found' }, { status: 404 });
   const { m, member } = loaded;
   if (m.status !== 'upcoming') return NextResponse.json({ ok: false, reason: 'not_upcoming' }, { status: 400 });
+
+  const staff = body.by === 'staff';
+
+  if (staff && body.action === 'cancel') {
+    const offer = body.offer === true;
+    // Only one of two quick clicks may cancel, so the customer never gets two emails.
+    const { data: hit, error } = await db.from('meetings').update({ status: 'cancelled', updated_at: new Date().toISOString() }).eq('id', m.id).eq('status', 'upcoming').select('id');
+    if (error) return NextResponse.json({ ok: false, reason: 'not_saved' }, { status: 500 });
+    if (!hit?.length) return NextResponse.json({ ok: false, reason: 'not_upcoming' }, { status: 400 });
+    await db.from('meeting_reminders').update({ status: 'skipped' }).eq('meeting_id', m.id).eq('status', 'queued');
+    const emailed = await sendMail(m.client_email, renderStaffCancel({
+      clientName: m.client_name || 'there', memberName: member?.display_name || 'Migrizo', startsAt: new Date(m.starts_at),
+      clientTz: m.client_tz || member?.timezone, bookUrl: offer && member?.slug ? `${SITE}/book/${member.slug}` : null,
+    }));
+    await db.from('meeting_activity').insert({ meeting_id: m.id, workspace_id: m.workspace_id, event: 'cancelled', meta: { by: 'staff', offer, at: m.starts_at, emailed } });
+    return NextResponse.json({ ok: true, emailed });
+  }
+
+  // The CRM's own edit form saved a new time: only the email is still to go.
+  if (staff && body.action === 'moved_notice') {
+    if (new Date(m.starts_at).getTime() < Date.now()) return NextResponse.json({ ok: true, emailed: false });
+    const emailed = await sendMail(m.client_email, renderMeetingEmail({
+      kind: 'confirm', moved: true, clientName: m.client_name, memberName: member.display_name, title: member.title || 'Consultation',
+      startsAt: new Date(m.starts_at), endsAt: new Date(m.ends_at), clientTz: m.client_tz || member.timezone, meetLink: m.meet_link, manageToken: m.manage_token,
+    }));
+    return NextResponse.json({ ok: true, emailed });
+  }
 
   if (body.action === 'cancel') {
     // Charlotte (the call screener) signs her cancels: the customer is told by email as well as on WhatsApp.
@@ -110,14 +155,14 @@ export async function POST(req: Request) {
     const rows = OFF.map((o) => ({ meeting_id: m.id, workspace_id: m.workspace_id, kind: o.kind, send_at: new Date(starts.getTime() + o.minutes * 60000).toISOString() }))
       .filter((r) => new Date(r.send_at).getTime() > now - 60000);
     if (rows.length) await db.from('meeting_reminders').insert(rows);
-    await db.from('meeting_activity').insert({ meeting_id: m.id, workspace_id: m.workspace_id, event: 'rescheduled', meta: { by: 'client', to: starts.toISOString() } });
+    await db.from('meeting_activity').insert({ meeting_id: m.id, workspace_id: m.workspace_id, event: 'rescheduled', meta: { by: staff ? 'staff' : 'client', to: starts.toISOString() } });
 
     // send a fresh confirmation for the new time
     try {
       const apiKey = process.env.RESEND_API_KEY, from = process.env.NOTIFY_FROM;
       if (apiKey && from) {
         const mail = renderMeetingEmail({
-          kind: 'confirm', clientName: m.client_name, memberName: member.display_name, title: member.title || 'Consultation',
+          kind: 'confirm', moved: staff, clientName: m.client_name, memberName: member.display_name, title: member.title || 'Consultation',
           startsAt: starts, endsAt: ends, clientTz: m.client_tz || member.timezone,
           meetLink: m.meet_link, manageToken: m.manage_token,
         });

@@ -154,7 +154,8 @@ export function AppProvider({ user, workspace, role, initialCanViewPayments, ini
   // Used after payment/follow-up mutations where only one lead's totals changed.
   const refreshLead = useCallback(async (leadId: string) => {
     const { data } = await supabase.from('leads').select('*').eq('id', leadId).maybeSingle();
-    if (data) setLeads((prev) => prev.map((l) => l.id === leadId ? (data as Lead) : l));
+    // Not in the list yet (opened by a direct link while the list still loads): put it in.
+    if (data) setLeads((prev) => prev.some((l) => l.id === leadId) ? prev.map((l) => l.id === leadId ? (data as Lead) : l) : [data as Lead, ...prev]);
   }, [supabase]);
 
   const refreshMembers = useCallback(async () => {
