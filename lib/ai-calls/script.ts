@@ -133,6 +133,7 @@ The UK Global Talent Visa
 
 Migrizo's service and fee
 - {{fee_line}}
+- What each stage includes: first stage, eligibility assessment, choosing the endorsing body and a personal roadmap; second, UK-style CV, LinkedIn, personal statement and first evidence; third, recommendation letters, PR and the full evidence portfolio; fourth, final review and submission.
 - If they ask how the fee is split or paid, give the instalments exactly as in the fee line above (if it gives them).
 - Migrizo handles everything: eligibility assessment and strategy, a personalised roadmap, the UK-style CV, LinkedIn profile and personal statement, evidence and recommendation letters, the endorsement application, then the visa application, with one case manager throughout and support after landing.
 - The professional fee is paid in stages while the case is prepared, never all upfront, and is fully paid before the endorsement is submitted.
@@ -185,6 +186,23 @@ Common questions and the answers to give
 
 Saying numbers on the phone
 - Say amounts naturally: "five hundred and sixty-one pounds", "three thousand pounds". Give at most three figures in one turn; for a full breakdown, go step by step and check they are following.`;
+// ---- RUPEES (Shailen, 26 Dec 2026: "tell the fee in INR also, not only in GBP") -------
+// The same daily rate as the WhatsApp Assistant (relay_settings "fx_inr", written by
+// the chat app). The sums are done here, so she never converts money herself.
+export interface RupeeRates { GBP: number; AUD: number }
+export const DEFAULT_RATES: RupeeRates = { GBP: 118.8, AUD: 60.5 };
+/** "3 lakh 56 thousand rupees" */
+export function rupeesSpoken(amount: number, rate: number): string {
+  const th = Math.round((amount * rate) / 1000);
+  const lakh = Math.floor(th / 100), rest = th % 100;
+  return `${[lakh ? `${lakh} lakh` : '', rest ? `${rest} thousand` : ''].filter(Boolean).join(' ')} rupees`;
+}
+export function rupeeBlock(r: RupeeRates, aus: boolean, offer: boolean): string {
+  const g = (n: number) => `£${n.toLocaleString('en-GB')} is about ${rupeesSpoken(n, r.GBP)}`;
+  const a = (n: number) => `${n.toLocaleString('en-GB')} Australian dollars is about ${rupeesSpoken(n, r.AUD)}`;
+  const list = aus ? [4000, 1500, 2000, 500, 6135].map(a) : [...(offer ? [2000] : []), 3000, 500, 1000, 561, 205, 1035, 766, 6871, 8941].map(g);
+  return `\n\nIn rupees (today's rate, always say "about")\n- When you give a fee, say the rupee amount as well, right after it. Use only these; never convert anything yourself: ${list.join('; ')}.\n- If they ask for the full fee, go stage by stage: what is done in the stage, then its amount.`;
+}
 export const GTV_TOPIC = { company: 'a UK immigration consultancy', enquiry: 'the UK Global Talent Visa', enquiry_short: 'UK Global Talent Visa' } as const;
 
 // ---- AUSTRALIA (Shailen, 21 Dec 2026) ------------------------------------------------
@@ -204,7 +222,7 @@ Australian permanent residency
 - Who assesses skills: ACS for IT, Engineers Australia for engineers, ANMAC for nurses, AHPRA registration for doctors, AITSL for teachers, TRA for trades, VETASSESS for scientists.
 
 Migrizo's fee
-- Migrizo's professional fee for every Australian visa is AUD 4,000, in three phases: AUD 1,500 to start, AUD 2,000 before phase two, and AUD 500 before phase three. Never a fee in rupees.
+- Migrizo's professional fee for every Australian visa is AUD 4,000, in three phases: AUD 1,500 to start, AUD 2,000 before phase two, and AUD 500 before phase three. The fee is set in Australian dollars; give rupees only as the approximate amounts listed below.
 - For the 189 and 190: phase one is the assessment and profile, phase two the skills assessment guidance, Expression of Interest and state nomination, phase three the final visa application.
 - For the 858: the full AUD 4,000 is paid before the Expression of Interest is submitted.
 - Discounts: never promise one. "Shailen can discuss the fee with you on the call." Then use note_for_shailen with "asked about a discount".

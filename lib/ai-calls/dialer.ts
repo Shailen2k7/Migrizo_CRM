@@ -8,7 +8,7 @@ import { bolna, bolnaKey } from '@/lib/ai-calls/bolna';
 import { inCallingWindow, todayKey, firstName, type CallSettings } from '@/lib/ai-calls/server';
 import {
   CALLER_NAME, BOOK_GOAL, BOOK_REASON, PROFILE_GOAL, PROFILE_REASON,
-  AUS_GOAL, AUS_REASON, AUS_KNOWLEDGE, AUS_TOPIC, GTV_KNOWLEDGE, GTV_TOPIC,
+  AUS_GOAL, AUS_REASON, AUS_KNOWLEDGE, AUS_TOPIC, GTV_KNOWLEDGE, GTV_TOPIC, DEFAULT_RATES, rupeeBlock, type RupeeRates,
 } from '@/lib/ai-calls/script';
 
 /** James's Australia tags (WhatsApp app, lib/aus/facts.ts) → how Riya names the route. */
@@ -21,6 +21,16 @@ async function ausScriptLive(agentId: string | null): Promise<boolean> {
   catch { return false; }
 }
 import { zonedToUtc } from '@/lib/scheduler/slots';
+
+/** Today's rupee rates, as kept by the chat app (relay_settings "fx_inr"). A sensible default when missing: a call is never held up for it. */
+async function rupeeRates(db: SupabaseClient, ws: string): Promise<RupeeRates> {
+  try {
+    const { data } = await db.from('relay_settings').select('value').eq('workspace_id', ws).eq('key', 'fx_inr').maybeSingle();
+    const r = JSON.parse((data as { value: string } | null)?.value || 'null') as RupeeRates | null;
+    if (r && r.GBP > 80 && r.GBP < 200 && r.AUD > 35 && r.AUD < 110) return r;
+  } catch { /* the default below */ }
+  return DEFAULT_RATES;
+}
 
 interface QueuedRow {
   id: string; workspace_id: string; lead_id: string | null; name: string | null; phone_e164: string;
@@ -122,7 +132,7 @@ export async function runWorkspace(db: SupabaseClient, s: CallSettings, opts: { 
       };
       // The goal and reason texts mention their name: filled in here, so nothing depends on Bolna filling a value inside a value.
       for (const k of ['goal_block', 'reason_step'] as const) vars[k] = vars[k].split('{{first_name}}').join(vars.first_name).split('{{aus_route}}').join(ausRoute);
-      vars.knowledge = vars.knowledge.split('{{fee_line}}').join(vars.fee_line);
+      vars.knowledge = vars.knowledge.split('{{fee_line}}').join(vars.fee_line) + rupeeBlock(await rupeeRates(db, ws), aus, offerPhones.has(row.phone_e164));
       const call = await bolna<{ execution_id?: string; status?: string }>('/call', {
         method: 'POST',
         body: { agent_id: s.agent_id, recipient_phone_number: row.phone_e164, from_phone_number: s.from_number, user_data: vars },

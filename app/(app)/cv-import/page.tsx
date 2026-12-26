@@ -77,9 +77,9 @@ export default function CvImportPage() {
 
   // ── parse ─────────────────────────────────────────────────────────────
   const parse = useCallback(async (files: File[]) => {
-    const accepted = files.filter((f) => /\.(pdf|docx|txt)$/i.test(f.name));
-    if (!accepted.length) { toast.error('PDF, DOCX or TXT only.'); return; }
-    if (accepted.length < files.length) toast.message(`${files.length - accepted.length} skipped — not PDF/DOCX/TXT.`);
+    const accepted = files.filter((f) => /\.(pdf|docx?|rtf|txt)$/i.test(f.name));
+    if (!accepted.length) { toast.error('PDF, Word, RTF or TXT only.'); return; }
+    if (accepted.length < files.length) toast.message(`${files.length - accepted.length} skipped — not PDF, Word, RTF or TXT.`);
 
     setBusy(true);
     const fd = new FormData();
@@ -182,7 +182,7 @@ export default function CvImportPage() {
           drag ? 'border-indigo bg-indigo-soft' : 'border-border hover:border-border-strong',
         )}
       >
-        <input ref={inputRef} type="file" multiple accept=".pdf,.docx,.txt" className="hidden"
+        <input ref={inputRef} type="file" multiple accept=".pdf,.docx,.doc,.rtf,.txt" className="hidden"
           onChange={(e) => { if (e.target.files) parse(Array.from(e.target.files)); e.target.value = ''; }} />
         {busy ? (
           <><Loader2 className="mx-auto mb-3 h-8 w-8 animate-spin text-indigo" />
@@ -190,7 +190,7 @@ export default function CvImportPage() {
         ) : (
           <><UploadCloud className="mx-auto mb-3 h-8 w-8 text-faint" />
           <div className="text-[14px] font-semibold">Drop CVs here, or click to choose</div>
-          <div className="mt-1 text-[12.5px] text-muted">PDF, DOCX or TXT · up to 40 at a time · 15MB each</div></>
+          <div className="mt-1 text-[12.5px] text-muted">PDF, Word (.doc, .docx), RTF or TXT · up to 40 at a time · 15MB each</div></>
         )}
       </div>
 
