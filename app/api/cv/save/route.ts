@@ -11,7 +11,7 @@
 // =============================================================================
 import { NextResponse, type NextRequest } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
-import { PROFILE_CAP_BYTES } from '@/lib/cv/extract';
+import { PROFILE_CAP_BYTES, headAndTail } from '@/lib/cv/extract';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -36,8 +36,8 @@ export async function POST(req: NextRequest) {
     // could have been edited in the review table.
     let text = it.text.trim();
     if (Buffer.byteLength(text, 'utf8') > PROFILE_CAP_BYTES) {
-      const note = '\n\n[condensed to fit the 10KB profile cap]';
-      text = Buffer.from(text, 'utf8').subarray(0, PROFILE_CAP_BYTES - Buffer.byteLength(note)).toString('utf8') + note;
+      const note = '\n\n[long CV: the middle was left out]';
+      text = headAndTail(text, PROFILE_CAP_BYTES - Buffer.byteLength(note)) + note;
     }
 
     const { data: lead, error: readErr } = await supabase
